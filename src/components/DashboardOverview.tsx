@@ -1,6 +1,11 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useAttendance, formatTime24To12 } from '../context/AttendanceContext';
-import { formatMinutesAsHoursMinutes } from '../utils/workHours';
+import {
+  calculateNetWorkHours,
+  formatLunchHoursLabel,
+  formatTotalHoursLabel,
+  getRecordLunchHours
+} from '../utils/workHours';
 import { Member } from '../types/attendance';
 import { MemberAvatar } from './member/MemberAvatar';
 import { StatsOverview } from './StatsOverview';
@@ -57,13 +62,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   const tracksBreakdown = useMemo(() => {
     const map = new Map<string, { total: number; presentOrLate: number }>();
-    const todayMap = new Map(todayRecords.map((r) => [r.memberId, r]));
+    const todayById = new Map(todayRecords.map((r) => [r.memberId, r]));
+    const todayByEmail = new Map(
+      todayRecords
+        .filter((r) => Boolean(r.memberEmail))
+        .map((r) => [(r.memberEmail || '').toLowerCase(), r])
+    );
 
     for (const m of activeMembers) {
       const trackName = m.track || 'General';
       const entry = map.get(trackName) || { total: 0, presentOrLate: 0 };
       entry.total += 1;
-      const rec = todayMap.get(m.id);
+      const rec =
+        todayById.get(m.id) ||
+        (m.email ? todayByEmail.get(m.email.toLowerCase()) : undefined);
       if (rec && (rec.status === 'Present' || rec.status === 'Late')) {
         entry.presentOrLate += 1;
       }
@@ -90,7 +102,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <div className="px-5 py-4 border-b border-[#EFEFEF] flex items-center justify-between">
               <div>
                 <h2 className="text-[15px] font-semibold text-[#111827]">Today&apos;s Session Log</h2>
-                <p className="text-[12px] text-[#6B7280] tabular-nums mt-0.5">{todayDate}</p>
+                <p className="text-[12px] text-[#6B7280] tabular-nums mt-0.5">
+                  {todayDate} · {todayRecords.length} logged
+                </p>
               </div>
               <button
                 type="button"
@@ -108,7 +122,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-[#EFEFEF]">
-                {todayRecords.slice(0, 6).map((rec) => {
+                {todayRecords.map((rec) => {
                   const badgeStyle =
                     rec.status === 'Present'
                       ? 'bg-[#F7FCF9] text-emerald-700 border-l-[3px] border-l-[#10B981]'
@@ -117,6 +131,40 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       : rec.status === 'Absent'
                       ? 'bg-[#FFF5F5] text-[#CC0000] border-l-[3px] border-l-[#CC0000]'
                       : 'bg-[#F4F5F7] text-[#4B5563] border-l-[3px] border-l-[#9CA3AF]';
+
+                  const baseLunchHrs = getRecordLunchHours(rec);
+                  const activeLunchMs = rec.lunchStartAt ? Date.parse(rec.lunchStartAt) : NaN;
+                  const liveLunchHrs =
+                    !rec.checkOutTime && !isNaN(activeLunchMs)
+                      ? baseLunchHrs + Math.max(0, (nowMs - activeLunchMs) / 3600000)
+                      : baseLunchHrs;
+
+                  let displayTotalHrs = 0;
+                  let hasTotalHrs = false;
+                  if (typeof rec.totalHours === 'number' && (rec.checkOutTime || rec.totalHours > 0 || rec.status === 'Absent' || rec.status === 'Excused')) {
+                    displayTotalHrs = Math.min(8.0, Math.max(0, rec.totalHours));
+                    hasTotalHrs = true;
+                  } else if (typeof rec.netHours === 'number' && rec.checkOutTime) {
+                    displayTotalHrs = Math.min(8.0, Math.max(0, rec.netHours));
+                    hasTotalHrs = true;
+                  } else if (rec.checkInAt && !rec.checkOutTime && (rec.status === 'Present' || rec.status === 'Late')) {
+                    const liveNet = calculateNetWorkHours(rec.checkInAt, nowMs, liveLunchHrs, {
+                      applyAutoLunch: false
+                    });
+                    displayTotalHrs = liveNet.netHours;
+                    hasTotalHrs = true;
+                  } else if (typeof rec.netMinutes === 'number' && rec.checkOutTime) {
+                    displayTotalHrs = Math.min(8.0, Math.max(0, rec.netMinutes / 60));
+                    hasTotalHrs = true;
+                  }
+
+                  const shiftRangeLabel = rec.checkInTime
+                    ? rec.checkOutTime
+                      ? `${rec.checkInTime} – ${rec.checkOutTime}`
+                      : rec.lunchStartAt
+                      ? `In ${rec.checkInTime} · On Lunch`
+                      : `In ${rec.checkInTime} · Active`
+                    : '—';
 
                   return (
                     <div
@@ -135,21 +183,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       <div className="flex items-center gap-3 shrink-0">
                         <div className="text-right tabular-nums">
                           <div className="text-[12px] text-[#6B7280]">
-                            {rec.checkInTime
-                              ? rec.checkOutTime
-                                ? `${rec.checkInTime} – ${rec.checkOutTime}`
-                                : rec.checkInTime
-                              : '—'}
+                            {shiftRangeLabel}
                           </div>
-                          {typeof rec.netMinutes === 'number' && rec.checkOutTime ? (
-                            <div className="text-[11px] font-semibold text-[#111827]">
-                              {formatMinutesAsHoursMinutes(rec.netMinutes)}
-                            </div>
-                          ) : rec.lunchStartAt && !rec.checkOutTime ? (
-                            <div className="text-[11px] font-medium text-amber-700">
-                              On Lunch
-                            </div>
-                          ) : null}
+                          <div className="text-[11px] text-[#6B7280] flex items-center justify-end gap-2 mt-0.5">
+                            <span>Lunch: {formatLunchHoursLabel(liveLunchHrs)}</span>
+                            {hasTotalHrs && (
+                              <span className="font-semibold text-[#111827]">
+                                · {formatTotalHoursLabel(displayTotalHrs)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <span className={`px-3 py-1 rounded-md text-[12px] font-medium ${badgeStyle}`}>
                           {rec.status}

@@ -2,7 +2,13 @@ import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { Bell, LogOut, Pencil, Clock, CalendarCheck2 } from 'lucide-react';
 import { formatTime24To12, useAttendance } from '../../context/AttendanceContext';
 import { SoldOutShieldLogo } from '../BrandLogo';
-import { calculateNetWorkHours, formatMinutesAsHoursMinutes } from '../../utils/workHours';
+import {
+  calculateNetWorkHours,
+  formatLunchHoursLabel,
+  formatMinutesAsHoursMinutes,
+  formatTotalHoursLabel,
+  getRecordLunchHours
+} from '../../utils/workHours';
 import { ShiftHeroCard } from './ShiftHeroCard';
 import { RippleCheckButton, ShiftButtonPhase } from './RippleCheckButton';
 import { EmergencyLeaveModal } from './EmergencyLeaveModal';
@@ -144,7 +150,7 @@ export const MemberDashboard: React.FC = () => {
       const res = calculateNetWorkHours(
         todayRecord.checkInAt,
         todayRecord.checkOutAt,
-        todayRecord.lunchMinutes || 0,
+        getRecordLunchHours(todayRecord),
         { applyAutoLunch: true }
       );
       return `${res.formattedNet} Logged`;
@@ -336,7 +342,7 @@ export const MemberDashboard: React.FC = () => {
                     </div>
                     <div className="flex justify-between">
                       <span>Auto-Lunch (&gt;5h)</span>
-                      <span className="font-semibold text-[#111827]">1h 00m excluded</span>
+                      <span className="font-semibold text-[#111827]">1.0 hr excluded</span>
                     </div>
                   </div>
                 </div>
@@ -404,7 +410,7 @@ export const MemberDashboard: React.FC = () => {
                       <th className="py-3 px-4">Check In</th>
                       <th className="py-3 px-4">Check Out</th>
                       <th className="py-3 px-4">Lunch Break</th>
-                      <th className="py-3 px-4 text-right">Credited Hrs</th>
+                      <th className="py-3 px-4 text-right">Total Hrs</th>
                       <th className="py-3 px-4">Remarks</th>
                     </tr>
                   </thead>
@@ -417,19 +423,22 @@ export const MemberDashboard: React.FC = () => {
                       </tr>
                     ) : (
                       myRecords.map((rec) => {
-                        const computedNet =
-                          typeof rec.netMinutes === 'number'
-                            ? formatMinutesAsHoursMinutes(rec.netMinutes)
+                        const lunchHours = getRecordLunchHours(rec);
+                        const computedTotalDisplay =
+                          typeof rec.totalHours === 'number'
+                            ? formatTotalHoursLabel(Math.min(8.0, Math.max(0, rec.totalHours)))
+                            : typeof rec.netHours === 'number'
+                            ? formatTotalHoursLabel(Math.min(8.0, Math.max(0, rec.netHours)))
+                            : typeof rec.netMinutes === 'number'
+                            ? formatTotalHoursLabel(Math.min(8.0, Math.max(0, rec.netMinutes / 60)))
                             : rec.checkInAt && rec.checkOutAt
-                            ? calculateNetWorkHours(
-                                rec.checkInAt,
-                                rec.checkOutAt,
-                                rec.lunchMinutes || 0,
-                                { applyAutoLunch: true }
-                              ).formattedNet
+                            ? formatTotalHoursLabel(
+                                calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, lunchHours, {
+                                  applyAutoLunch: true
+                                }).netHours
+                              )
                             : '—';
 
-                        const lunchMins = rec.lunchMinutes || 0;
                         const badgeClass =
                           rec.status === 'Present'
                             ? 'bg-[#F7FCF9] text-emerald-700 border-emerald-200'
@@ -458,15 +467,15 @@ export const MemberDashboard: React.FC = () => {
                               {rec.checkOutTime || '—'}
                             </td>
                             <td className="py-3.5 px-4 text-[#6B7280] tabular-nums whitespace-nowrap">
-                              {lunchMins > 0 ? `${lunchMins}m` : '0m'}
+                              {formatLunchHoursLabel(lunchHours)}
                               {rec.autoLunchDeducted && (
                                 <span className="ml-1.5 text-[11px] text-[#CC0000] font-medium">
-                                  (Auto 1h)
+                                  (Auto 1.0 hr)
                                 </span>
                               )}
                             </td>
                             <td className="py-3.5 px-4 text-right font-semibold text-[#111827] tabular-nums whitespace-nowrap">
-                              {computedNet}
+                              {computedTotalDisplay}
                             </td>
                             <td className="py-3.5 px-4 text-[#6B7280] max-w-[220px] truncate">
                               {rec.notes || '—'}

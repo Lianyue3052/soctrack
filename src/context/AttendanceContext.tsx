@@ -40,7 +40,7 @@ import {
   AttendanceStats,
   AppSettings
 } from '../types/attendance';
-import { calculateNetWorkHours } from '../utils/workHours';
+import { calculateNetWorkHours, getRecordLunchHours } from '../utils/workHours';
 
 export interface ProfileStatusUpdatePayload {
   name: string;
@@ -59,7 +59,7 @@ export interface AdminAttendanceOverridePayload {
   status: AttendanceStatus;
   timeIn24: string;
   timeOut24: string;
-  lunchMinutes: number;
+  lunchHours: number;
   totalHours: number;
   notes?: string;
 }
@@ -263,8 +263,36 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
-  const todayDate = useMemo(() => getTodayString(), []);
-  const [selectedDate, setSelectedDate] = useState<string>(todayDate);
+  const [todayDate, setTodayDate] = useState<string>(() => getTodayString());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayString());
+
+  useEffect(() => {
+    const syncDate = () => {
+      const current = getTodayString();
+      setTodayDate((prevToday) => {
+        if (prevToday !== current) {
+          setSelectedDate((prevSel) => (prevSel === prevToday ? current : prevSel));
+          return current;
+        }
+        return prevToday;
+      });
+    };
+
+    const intervalId = window.setInterval(syncDate, 30000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncDate();
+      }
+    };
+    window.addEventListener('focus', syncDate);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncDate);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
   const [isFirebaseConnected, setIsFirebaseConnected] = useState(false);
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
   const [enrollingAccount, setEnrollingAccount] = useState(false);
@@ -634,6 +662,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             checkOutTime: d.checkOutTime || undefined,
             checkOutAt: d.checkOutAt || undefined,
             lunchStartAt: d.lunchStartAt || undefined,
+            lunchHours:
+              typeof d.lunchHours === 'number'
+                ? d.lunchHours
+                : typeof d.lunchMinutes === 'number'
+                ? Math.round((d.lunchMinutes / 60) * 100) / 100
+                : 0,
             lunchMinutes: typeof d.lunchMinutes === 'number' ? d.lunchMinutes : 0,
             autoLunchDeducted: Boolean(d.autoLunchDeducted),
             netMinutes: typeof d.netMinutes === 'number' ? d.netMinutes : undefined,
@@ -967,12 +1001,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const existingRec = records.find(
       (r) =>
+        r.id === `${payload.memberId}_${payload.date}` ||
         r.id === `rec_${payload.date}_${payload.memberId}` ||
         (r.date === payload.date &&
           (r.memberId === payload.memberId ||
             (payload.memberEmail && r.memberEmail?.toLowerCase() === payload.memberEmail.toLowerCase())))
     );
-    const recordId = existingRec?.id || `rec_${payload.date}_${payload.memberId}`;
+    const recordId = existingRec?.id || `${payload.memberId}_${payload.date}`;
     const nowIso = new Date().toISOString();
 
     const clampedHours = Math.min(
@@ -980,7 +1015,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       Math.max(0, Math.round((isFinite(payload.totalHours) ? payload.totalHours : 0) * 100) / 100)
     );
     const netMinutes = Math.min(480, Math.max(0, Math.round(clampedHours * 60)));
-    const lunchMinutes = Math.min(480, Math.max(0, Math.round(payload.lunchMinutes || 0)));
+    const lunchHours = Math.min(
+      8.0,
+      Math.max(0, Math.round((isFinite(payload.lunchHours) ? payload.lunchHours : 0) * 100) / 100)
+    );
+    const lunchMinutes = Math.min(480, Math.max(0, Math.round(lunchHours * 60)));
 
     const cleanIn = (payload.timeIn24 || '').trim();
     const cleanOut = (payload.timeOut24 || '').trim();
@@ -1002,6 +1041,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       checkOutTime,
       checkOutAt,
       lunchStartAt: '',
+      lunchHours,
       lunchMinutes,
       autoLunchDeducted: false,
       netMinutes,
@@ -1063,6 +1103,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       checkInTime: timeString,
       checkInAt: now.toISOString(),
       lunchStartAt: '',
+      lunchHours: 0,
       lunchMinutes: 0,
       autoLunchDeducted: false,
       netMinutes: 0,
@@ -1129,10 +1170,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const now = new Date();
     const lunchStartMs = Date.parse(existing.lunchStartAt);
-    const addedMinutes = isNaN(lunchStartMs)
-      ? 0
-      : Math.max(1, Math.round((now.getTime() - lunchStartMs) / 60000));
-    const totalLunchMinutes = (existing.lunchMinutes || 0) + addedMinutes;
+    const addedMs = isNaN(lunchStartMs) ? 0 : Math.max(60000, now.getTime() - lunchStartMs);
+    const prevLunchHours = getRecordLunchHours(existing);
+    const totalLunchHours = Math.round((prevLunchHours + addedMs / 3600000) * 100) / 100;
+    const totalLunchMinutes = Math.round(totalLunchHours * 60);
 
     try {
       setFirebaseError(null);
@@ -1140,6 +1181,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         doc(db, 'attendance_records', existing.id),
         {
           lunchStartAt: '',
+          lunchHours: totalLunchHours,
           lunchMinutes: totalLunchMinutes,
           updatedAt: now.toISOString()
         },
@@ -1168,7 +1210,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const netResult = calculateNetWorkHours(
       existing.checkInAt,
       now,
-      existing.lunchMinutes || 0,
+      getRecordLunchHours(existing),
       { applyAutoLunch: true }
     );
 
@@ -1180,6 +1222,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           checkOutTime: timeString,
           checkOutAt: now.toISOString(),
           lunchStartAt: '',
+          lunchHours: netResult.effectiveLunchHours,
           lunchMinutes: netResult.effectiveLunchMinutes,
           autoLunchDeducted: netResult.autoLunchDeducted,
           netMinutes: netResult.netMinutes,
@@ -1227,6 +1270,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       checkOutTime: '',
       checkOutAt: '',
       lunchStartAt: '',
+      lunchHours: 0,
       lunchMinutes: 0,
       autoLunchDeducted: false,
       netMinutes: 0,
@@ -1500,7 +1544,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const totalTrainees = trainees.length;
 
     const activeIds = new Set(activeMembers.map((m) => m.id));
-    const dateRecords = records.filter((r) => r.date === selectedDate && activeIds.has(r.memberId));
+    const activeEmails = new Set(
+      activeMembers.map((m) => m.email?.toLowerCase()).filter(Boolean)
+    );
+    const memberById = new Map(activeMembers.map((m) => [m.id, m]));
+    const memberByEmail = new Map(
+      activeMembers
+        .filter((m) => Boolean(m.email))
+        .map((m) => [m.email.toLowerCase(), m])
+    );
+
+    const dateRecords = records.filter(
+      (r) =>
+        r.date === selectedDate &&
+        (activeIds.has(r.memberId) ||
+          (r.memberEmail && activeEmails.has(r.memberEmail.toLowerCase())))
+    );
 
     let presentCount = 0;
     let lateCount = 0;
@@ -1515,9 +1574,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       else if (r.status === 'Absent') absentCount++;
       else if (r.status === 'Excused') excusedCount++;
 
+      const matchedMember =
+        memberById.get(r.memberId) ||
+        (r.memberEmail ? memberByEmail.get(r.memberEmail.toLowerCase()) : undefined);
+      const effectiveRole = matchedMember?.role || r.role;
+
       if (r.status === 'Present' || r.status === 'Late') {
-        if (r.role === 'Partner') partnerPresent++;
-        else if (r.role === 'Trainee') traineePresent++;
+        if (effectiveRole === 'Partner') partnerPresent++;
+        else if (effectiveRole === 'Trainee') traineePresent++;
       }
     }
 

@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useAttendance } from '../context/AttendanceContext';
 import { MemberRole, AttendanceRecord } from '../types/attendance';
-import { calculateNetWorkHours, formatTotalHoursLabel } from '../utils/workHours';
+import { calculateNetWorkHours, formatTotalHoursLabel, getRecordLunchHours } from '../utils/workHours';
 import { getPayrollCutoffPeriods } from '../utils/payrollCutoff';
 import { Download, User as UserIcon } from 'lucide-react';
 
@@ -96,7 +96,7 @@ export const ReportsView: React.FC = () => {
     if (rec.checkInAt && rec.checkOutAt) {
       return Math.min(
         8.0,
-        calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, rec.lunchMinutes || 0, {
+        calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, getRecordLunchHours(rec), {
           applyAutoLunch: true
         }).netHours
       );
@@ -154,7 +154,7 @@ export const ReportsView: React.FC = () => {
       'Status',
       'Check-In',
       'Check-Out',
-      'Lunch (m)',
+      'Lunch (hrs)',
       'Auto Lunch',
       'TOTAL HRS',
       'Remarks',
@@ -167,9 +167,7 @@ export const ReportsView: React.FC = () => {
         Math.abs(hrs * 10 - Math.round(hrs * 10)) < 0.001
           ? hrs.toFixed(1)
           : hrs.toFixed(2);
-      const lunchMins = r.autoLunchDeducted
-        ? Math.max(r.lunchMinutes || 0, 60)
-        : r.lunchMinutes || 0;
+      const lunchHrs = getRecordLunchHours(r);
       return [
         r.date,
         `"${r.memberName}"`,
@@ -178,7 +176,7 @@ export const ReportsView: React.FC = () => {
         r.status,
         r.checkInTime || '',
         r.checkOutTime || '',
-        String(lunchMins),
+        lunchHrs.toFixed(2),
         r.autoLunchDeducted ? 'Yes' : 'No',
         hrsFormatted,
         `"${(r.notes || '').replace(/"/g, '""')}"`,

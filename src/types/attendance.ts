@@ -57,7 +57,8 @@ export interface AttendanceRecord {
   checkOutTime?: string;
   checkOutAt?: string; // ISO timestamp
   lunchStartAt?: string; // ISO timestamp when currently on lunch
-  lunchMinutes?: number; // Total recorded lunch minutes
+  lunchHours?: number; // Total recorded lunch hours (e.g. 1.0, 0.5)
+  lunchMinutes?: number; // Legacy recorded lunch minutes (converted via /60 if lunchHours undefined)
   autoLunchDeducted?: boolean;
   netMinutes?: number; // Clamped 0..480
   netHours?: number; // Clamped 0..8.0

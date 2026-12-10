@@ -1,7 +1,13 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useAttendance } from '../context/AttendanceContext';
 import { AttendanceRecord, AttendanceStatus, Member, MemberRole } from '../types/attendance';
-import { formatMinutesAsHoursMinutes, formatTotalHoursLabel } from '../utils/workHours';
+import {
+  formatLunchHoursLabel,
+  formatMinutesAsHoursMinutes,
+  formatTotalHoursLabel,
+  getRecordLunchHours
+} from '../utils/workHours';
 import { MemberAvatar } from './member/MemberAvatar';
 import {
   Calendar,
@@ -57,14 +63,24 @@ function addDays(date: Date, days: number): Date {
   return copy;
 }
 
+interface AnchorRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+}
+
 interface ActiveCellState {
   memberId: string;
+  memberEmail: string;
   memberName: string;
   date: string;
   colIndex: number;
   rowIndex: number;
   status: AttendanceStatus;
   notes: string;
+  anchorRect: AnchorRect;
 }
 
 export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
@@ -98,10 +114,11 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
   const [bulkStatus, setBulkStatus] = useState<AttendanceStatus>('Present');
   const [bulkNote, setBulkNote] = useState('');
 
-  // Interactive cell popover
+  // Interactive cell popover (rendered via Portal)
   const [activeCell, setActiveCell] = useState<ActiveCellState | null>(null);
   const [savingCell, setSavingCell] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const anchorElRef = useRef<HTMLElement | null>(null);
 
   // Build the 7 days (Mon..Sun) of the visible week
   const weekDays = useMemo(() => {
@@ -123,22 +140,53 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
     setBulkDate(inWeek ? todayDate : weekDays[0].date);
   }, [weekDays, todayDate]);
 
-  // Close popover on click outside or Escape
+  // Close popover on click outside, Escape, or reposition on scroll/resize
   useEffect(() => {
     if (!activeCell) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setActiveCell(null);
     };
     const handleClickOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(target) &&
+        (!anchorElRef.current || !anchorElRef.current.contains(target))
+      ) {
         setActiveCell(null);
       }
     };
+    const handleViewportChange = () => {
+      if (!anchorElRef.current) {
+        setActiveCell(null);
+        return;
+      }
+      const rect = anchorElRef.current.getBoundingClientRect();
+      setActiveCell((prev) =>
+        prev
+          ? {
+              ...prev,
+              anchorRect: {
+                top: rect.top,
+                bottom: rect.bottom,
+                left: rect.left,
+                right: rect.right,
+                width: rect.width
+              }
+            }
+          : null
+      );
+    };
+
     window.addEventListener('keydown', handleKey);
     document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('scroll', handleViewportChange, { passive: true });
+    window.addEventListener('resize', handleViewportChange, { passive: true });
     return () => {
       window.removeEventListener('keydown', handleKey);
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('scroll', handleViewportChange);
+      window.removeEventListener('resize', handleViewportChange);
     };
   }, [activeCell]);
 
@@ -178,17 +226,28 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
     );
   }, [activeMembers, roleFilter, searchQuery, sortAsc]);
 
-  // Map records by `${date}_${memberId}`
-  const weekRecordMap = useMemo(() => {
+  // Map records by `${date}_${memberId}` and fallback `${date}_${memberEmail}`
+  const { weekRecordMap, weekRecordEmailMap } = useMemo(() => {
     const dateSet = new Set(weekDays.map((wd) => wd.date));
     const map = new Map<string, AttendanceRecord>();
+    const emailMap = new Map<string, AttendanceRecord>();
     for (const r of records) {
       if (dateSet.has(r.date)) {
         map.set(`${r.date}_${r.memberId}`, r);
+        if (r.memberEmail) {
+          emailMap.set(`${r.date}_${r.memberEmail.toLowerCase()}`, r);
+        }
       }
     }
-    return map;
+    return { weekRecordMap: map, weekRecordEmailMap: emailMap };
   }, [records, weekDays]);
+
+  const getCellRecord = (date: string, member: Member): AttendanceRecord | undefined => {
+    return (
+      weekRecordMap.get(`${date}_${member.id}`) ||
+      (member.email ? weekRecordEmailMap.get(`${date}_${member.email.toLowerCase()}`) : undefined)
+    );
+  };
 
   // Compute live inline percentage metrics for the displayed week
   const weekPercentages = useMemo(() => {
@@ -200,7 +259,7 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
 
     weekDays.forEach((wd) => {
       filteredMembers.forEach((m) => {
-        const rec = weekRecordMap.get(`${wd.date}_${m.id}`);
+        const rec = getCellRecord(wd.date, m);
         if (rec && visibleMemberIds.has(m.id)) {
           if (rec.status === 'Present') {
             present++;
@@ -221,7 +280,7 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
     const absentPct = totalLogged > 0 ? Math.round((absent / totalLogged) * 100) : 0;
 
     return { presentPct, latePct, absentPct };
-  }, [filteredMembers, weekDays, weekRecordMap]);
+  }, [filteredMembers, weekDays, weekRecordMap, weekRecordEmailMap]);
 
   // Checkboxes
   const allVisibleSelected =
@@ -256,9 +315,13 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
     ];
     const rows = filteredMembers.map((m) => {
       const dayCols = weekDays.map((wd) => {
-        const rec = weekRecordMap.get(`${wd.date}_${m.id}`);
+        const rec = getCellRecord(wd.date, m);
         if (!rec) return 'No Session';
-        return rec.notes ? `${rec.status} (${rec.notes.replace(/"/g, '""')})` : rec.status;
+        const lunchLabel =
+          getRecordLunchHours(rec) > 0 ? ` · Lunch ${formatLunchHoursLabel(getRecordLunchHours(rec))}` : '';
+        return rec.notes
+          ? `${rec.status} (${rec.notes.replace(/"/g, '""')}${lunchLabel})`
+          : `${rec.status}${lunchLabel}`;
       });
       return [
         `"${m.name}"`,
@@ -281,21 +344,31 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
   };
 
   const handleOpenCellPopover = (
-    memberId: string,
-    memberName: string,
+    member: Member,
     date: string,
     colIndex: number,
-    rowIndex: number
+    rowIndex: number,
+    targetEl: HTMLElement
   ) => {
-    const existing = weekRecordMap.get(`${date}_${memberId}`);
+    const existing = getCellRecord(date, member);
+    const rect = targetEl.getBoundingClientRect();
+    anchorElRef.current = targetEl;
     setActiveCell({
-      memberId,
-      memberName,
+      memberId: member.id,
+      memberEmail: member.email,
+      memberName: member.name,
       date,
       colIndex,
       rowIndex,
       status: existing?.status || 'Present',
-      notes: existing?.notes || ''
+      notes: existing?.notes || '',
+      anchorRect: {
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        width: rect.width
+      }
     });
   };
 
@@ -417,14 +490,34 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowBulkBar((v) => !v)}
+            onClick={() => {
+              if (selectedIds.size === 1 && isAdmin && onEditMember) {
+                const selectedId = Array.from(selectedIds)[0];
+                const targetMember =
+                  filteredMembers.find((m) => m.id === selectedId) ||
+                  activeMembers.find((m) => m.id === selectedId);
+                if (targetMember) {
+                  onEditMember(targetMember, todayDate);
+                  return;
+                }
+              }
+              setShowBulkBar((v) => !v);
+            }}
             className={`w-9 h-9 rounded-full border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-              showBulkBar
+              showBulkBar || selectedIds.size === 1
                 ? 'bg-[#FFF5F5] border-[#CC0000]/30 text-[#CC0000]'
                 : 'bg-[#F8F9FA] border-[#EFEFEF] text-[#6B7280] hover:text-[#111827] hover:bg-[#EFEFEF]'
             }`}
-            title="Bulk Edit Attendance"
-            aria-label="Bulk Edit Attendance"
+            title={
+              selectedIds.size === 1 && isAdmin
+                ? 'Edit Selected Member & Today Log'
+                : 'Bulk Edit Attendance'
+            }
+            aria-label={
+              selectedIds.size === 1 && isAdmin
+                ? 'Edit Selected Member & Today Log'
+                : 'Bulk Edit Attendance'
+            }
           >
             <Pencil className="w-4 h-4" />
           </button>
@@ -502,14 +595,14 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
         </div>
       )}
 
-      {/* Multi-Day Attendance Matrix Container */}
-      <div className="bg-white border border-[#F0F0F0] rounded-[16px] overflow-hidden">
-        <div className="overflow-x-auto">
+      {/* Multi-Day Attendance Matrix Container (no inner clipping or desktop scrollbars) */}
+      <div className="bg-white border border-[#F0F0F0] rounded-[16px]">
+        <div className="overflow-x-auto lg:overflow-visible">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#EFEFEF] bg-white">
-                {/* Sticky Left Column: Checkbox + Member Profile + Sort */}
-                <th className="w-[230px] min-w-[230px] sticky left-0 z-20 bg-white py-3.5 px-4 border-r border-[#EFEFEF]">
+                {/* Left Column: Checkbox + Member Profile + Sort */}
+                <th className="w-[196px] xl:w-[220px] min-w-[190px] bg-white py-3.5 px-3.5 border-r border-[#EFEFEF] rounded-tl-[16px]">
                   <div className="flex items-center justify-between gap-2">
                     <label className="flex items-center gap-2.5 cursor-pointer select-none">
                       <input
@@ -541,7 +634,7 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                   return (
                     <th
                       key={wd.date}
-                      className="min-w-[124px] py-3 px-2 text-center font-normal border-r last:border-r-0 border-[#F4F5F7]"
+                      className="min-w-[82px] py-3 px-1.5 text-center font-normal border-r last:border-r-0 border-[#F4F5F7]"
                     >
                       <div
                         className={`text-[13px] font-bold tabular-nums leading-tight ${
@@ -599,15 +692,14 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
               ) : (
                 filteredMembers.map((member, rowIndex) => {
                   const isChecked = selectedIds.has(member.id);
-                  const isNearBottom = rowIndex >= Math.max(2, filteredMembers.length - 2) && filteredMembers.length > 3;
 
                   return (
                     <tr
                       key={member.id}
                       className="group hover:bg-[#FAFAFA] transition-colors"
                     >
-                      {/* Sticky Member Profile Cell */}
-                      <td className="w-[240px] min-w-[240px] sticky left-0 z-10 bg-white group-hover:bg-[#FAFAFA] py-2.5 px-4 border-r border-[#EFEFEF] transition-colors">
+                      {/* Member Profile Cell */}
+                      <td className="w-[196px] xl:w-[220px] min-w-[190px] bg-white group-hover:bg-[#FAFAFA] py-2.5 px-3.5 border-r border-[#EFEFEF] transition-colors">
                         <div className="flex items-center gap-2.5">
                           <input
                             type="checkbox"
@@ -696,10 +788,9 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
 
                       {/* 7 Day Status Cells */}
                       {weekDays.map((wd, colIndex) => {
-                        const rec = weekRecordMap.get(`${wd.date}_${member.id}`);
+                        const rec = getCellRecord(wd.date, member);
                         const isCellActive =
                           activeCell?.memberId === member.id && activeCell?.date === wd.date;
-                        const isDateLocked = settings.lockPastDates && wd.date < todayDate;
 
                         let cellBg = 'bg-[#F8F9FA]/70 hover:bg-[#F4F5F7]';
                         let leftBar = 'border-l-[3px] border-l-transparent';
@@ -748,20 +839,20 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                         return (
                           <td
                             key={wd.date}
-                            className="p-1 border-r last:border-r-0 border-[#F4F5F7] relative align-middle"
+                            className="p-1 border-r last:border-r-0 border-[#F4F5F7] align-middle"
                           >
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={(e) =>
                                 handleOpenCellPopover(
-                                  member.id,
-                                  member.name,
+                                  member,
                                   wd.date,
                                   colIndex,
-                                  rowIndex
+                                  rowIndex,
+                                  e.currentTarget
                                 )
                               }
-                              className={`w-full min-h-[48px] px-2 py-1.5 rounded-[6px] flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${cellBg} ${leftBar} ${
+                              className={`w-full min-h-[48px] px-1.5 py-1.5 rounded-[6px] flex flex-col items-center justify-center text-center transition-colors cursor-pointer ${cellBg} ${leftBar} ${
                                 isCellActive ? 'ring-2 ring-[#CC0000]/40' : ''
                               }`}
                             >
@@ -769,172 +860,11 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                 {statusTitle}
                               </span>
                               {subNote && (
-                                <span className="text-[10.5px] text-[#6B7280] leading-tight mt-0.5 max-w-[110px] truncate tabular-nums">
+                                <span className="text-[10.5px] text-[#6B7280] leading-tight mt-0.5 max-w-[96px] truncate tabular-nums">
                                   ({subNote})
                                 </span>
                               )}
                             </button>
-
-                            {/* Interactive Inline Cell Popover */}
-                            {isCellActive && activeCell && (
-                              <div
-                                ref={popoverRef}
-                                className={`absolute z-40 w-[264px] bg-white border border-[#EFEFEF] rounded-[16px] p-4 shadow-[0_12px_32px_rgba(17,24,39,0.10)] ${
-                                  isNearBottom ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-                                } ${colIndex >= 4 ? 'right-0' : 'left-0'}`}
-                              >
-                                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#EFEFEF]">
-                                  <div className="min-w-0">
-                                    <div className="text-[13px] font-semibold text-[#111827] truncate">
-                                      {activeCell.memberName}
-                                    </div>
-                                    <div className="text-[11px] text-[#6B7280] tabular-nums">
-                                      {activeCell.date}
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveCell(null)}
-                                    className="p-1 rounded-full text-[#6B7280] hover:text-[#111827] hover:bg-[#F8F9FA] cursor-pointer"
-                                    aria-label="Close popover"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-
-                                {rec && (rec.checkInTime || rec.checkOutTime) && (
-                                  <div className="mt-2.5 p-2 rounded-xl bg-[#F8F9FA] border border-[#EFEFEF] text-[11px] text-[#6B7280] space-y-1 tabular-nums">
-                                    <div className="flex justify-between">
-                                      <span>Shift</span>
-                                      <span className="font-medium text-[#111827]">
-                                        {rec.checkInTime || '—'}
-                                        {rec.checkOutTime ? ` – ${rec.checkOutTime}` : ''}
-                                      </span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span>Lunch Excluded</span>
-                                      <span className="font-medium text-[#111827]">
-                                        {rec.lunchMinutes || 0}m{rec.autoLunchDeducted ? ' (Auto)' : ''}
-                                      </span>
-                                    </div>
-                                    {(typeof rec.totalHours === 'number' || (typeof rec.netMinutes === 'number' && rec.checkOutTime)) && (
-                                      <div className="flex justify-between">
-                                        <span>Total Hrs</span>
-                                        <span className="font-semibold text-[#111827]">
-                                          {typeof rec.totalHours === 'number'
-                                            ? formatTotalHoursLabel(rec.totalHours)
-                                            : formatMinutesAsHoursMinutes(rec.netMinutes || 0)}
-                                        </span>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-
-                                {isDateLocked ? (
-                                  <div className="mt-3 p-2.5 rounded-xl bg-[#F8F9FA] border border-[#EFEFEF] flex items-center gap-2 text-[12px] text-[#6B7280]">
-                                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                                    <span>This past date is locked by Admin Settings.</span>
-                                  </div>
-                                ) : (
-                                  <div className="mt-3 space-y-3">
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                      {(['Present', 'Late', 'Absent', 'Excused'] as AttendanceStatus[]).map(
-                                        (st) => {
-                                          const selected = activeCell.status === st;
-                                          const activeStyle =
-                                            st === 'Present'
-                                              ? 'bg-[#F7FCF9] text-emerald-700 border-[#10B981]'
-                                              : st === 'Late'
-                                              ? 'bg-[#FEFCE8] text-amber-800 border-[#F59E0B]'
-                                              : st === 'Absent'
-                                              ? 'bg-[#FFF5F5] text-[#CC0000] border-[#CC0000]'
-                                              : 'bg-[#F4F5F7] text-[#374151] border-[#9CA3AF]';
-
-                                          return (
-                                            <button
-                                              key={st}
-                                              type="button"
-                                              onClick={() =>
-                                                setActiveCell((prev) =>
-                                                  prev ? { ...prev, status: st } : null
-                                                )
-                                              }
-                                              className={`h-8 px-2.5 rounded-lg text-[12px] font-medium border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                                                selected
-                                                  ? activeStyle
-                                                  : 'bg-white text-[#6B7280] border-[#EFEFEF] hover:bg-[#F8F9FA]'
-                                              }`}
-                                            >
-                                              {selected && <Check className="w-3 h-3 shrink-0" />}
-                                              <span>{st}</span>
-                                            </button>
-                                          );
-                                        }
-                                      )}
-                                    </div>
-
-                                    <div>
-                                      <input
-                                        type="text"
-                                        value={activeCell.notes}
-                                        onChange={(e) =>
-                                          setActiveCell((prev) =>
-                                            prev ? { ...prev, notes: e.target.value } : null
-                                          )
-                                        }
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            handleSavePopover();
-                                          }
-                                        }}
-                                        placeholder="Remark (e.g. Traffic Jam, Client Call)"
-                                        className="w-full h-8 bg-[#F8F9FA] border border-[#EFEFEF] rounded-lg px-2.5 text-[12px] text-[#111827] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#CC0000]/40"
-                                      />
-                                      <div className="mt-1.5 flex items-center gap-1 flex-wrap">
-                                        {['Traffic Jam', 'Client Call', 'Health'].map((preset) => (
-                                          <button
-                                            key={preset}
-                                            type="button"
-                                            onClick={() =>
-                                              setActiveCell((prev) =>
-                                                prev ? { ...prev, notes: preset } : null
-                                              )
-                                            }
-                                            className="px-2 py-0.5 rounded-full bg-[#F8F9FA] hover:bg-[#FFF5F5] text-[10.5px] text-[#6B7280] hover:text-[#CC0000] border border-[#EFEFEF] transition-colors cursor-pointer"
-                                          >
-                                            {preset}
-                                          </button>
-                                        ))}
-                                      </div>
-                                    </div>
-
-                                    <button
-                                      type="button"
-                                      onClick={handleSavePopover}
-                                      disabled={savingCell}
-                                      className="w-full h-8 rounded-full text-[12px] font-semibold text-white bg-[#CC0000] hover:bg-[#A30000] transition-colors cursor-pointer disabled:opacity-60"
-                                    >
-                                      {savingCell ? 'Saving...' : 'Save Update'}
-                                    </button>
-                                  </div>
-                                )}
-
-                                {isAdmin && onEditMember && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const targetDate = activeCell.date;
-                                      setActiveCell(null);
-                                      onEditMember(member, targetDate);
-                                    }}
-                                    className="mt-2.5 w-full h-7 rounded-full border border-[#EFEFEF] bg-[#F8F9FA] hover:bg-[#FFF5F5] hover:border-[#CC0000]/25 text-[11px] font-medium text-[#111827] hover:text-[#CC0000] transition-colors cursor-pointer"
-                                  >
-                                    Edit Time In/Out &amp; Profile
-                                  </button>
-                                )}
-                              </div>
-                            )}
                           </td>
                         );
                       })}
@@ -946,6 +876,212 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Unclipped Cell Detail Popover via Portal with Viewport Boundary Detection */}
+      {activeCell &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const POPOVER_WIDTH = 276;
+          const EDGE_PAD = 12;
+          const viewportW = window.innerWidth;
+          const viewportH = window.innerHeight;
+          const { anchorRect, colIndex } = activeCell;
+
+          const preferredLeft =
+            colIndex >= 4 ? anchorRect.right - POPOVER_WIDTH : anchorRect.left;
+          const clampedLeft = Math.max(
+            EDGE_PAD,
+            Math.min(preferredLeft, viewportW - POPOVER_WIDTH - EDGE_PAD)
+          );
+
+          const spaceBelow = viewportH - anchorRect.bottom;
+          const spaceAbove = anchorRect.top;
+          const openUpward = spaceBelow < 350 && spaceAbove > spaceBelow;
+
+          const activeMember =
+            filteredMembers.find((m) => m.id === activeCell.memberId) ||
+            activeMembers.find((m) => m.id === activeCell.memberId);
+          const activeRec = activeMember
+            ? getCellRecord(activeCell.date, activeMember)
+            : weekRecordMap.get(`${activeCell.date}_${activeCell.memberId}`);
+          const isDateLocked = settings.lockPastDates && activeCell.date < todayDate;
+
+          return createPortal(
+            <div
+              ref={popoverRef}
+              style={{
+                position: 'fixed',
+                left: clampedLeft,
+                width: POPOVER_WIDTH,
+                zIndex: 60,
+                ...(openUpward
+                  ? {
+                      bottom: Math.max(EDGE_PAD, viewportH - anchorRect.top + 6),
+                      maxHeight: Math.max(220, spaceAbove - 18)
+                    }
+                  : {
+                      top: Math.max(EDGE_PAD, anchorRect.bottom + 6),
+                      maxHeight: Math.max(220, spaceBelow - 18)
+                    })
+              }}
+              className="bg-white border border-[#EFEFEF] rounded-[16px] p-4 shadow-[0_14px_36px_rgba(17,24,39,0.14)] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#EFEFEF]">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[#111827] truncate">
+                    {activeCell.memberName}
+                  </div>
+                  <div className="text-[11px] text-[#6B7280] tabular-nums">
+                    {activeCell.date}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveCell(null)}
+                  className="p-1 rounded-full text-[#6B7280] hover:text-[#111827] hover:bg-[#F8F9FA] cursor-pointer"
+                  aria-label="Close popover"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {activeRec && (activeRec.checkInTime || activeRec.checkOutTime) && (
+                <div className="mt-2.5 p-2.5 rounded-xl bg-[#F8F9FA] border border-[#EFEFEF] text-[11px] text-[#6B7280] space-y-1 tabular-nums">
+                  <div className="flex justify-between gap-2">
+                    <span>Shift</span>
+                    <span className="font-medium text-[#111827]">
+                      {activeRec.checkInTime || '—'}
+                      {activeRec.checkOutTime ? ` – ${activeRec.checkOutTime}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Lunch Excluded</span>
+                    <span className="font-medium text-[#111827]">
+                      {formatLunchHoursLabel(getRecordLunchHours(activeRec))}
+                      {activeRec.autoLunchDeducted ? ' (Auto)' : ''}
+                    </span>
+                  </div>
+                  {(typeof activeRec.totalHours === 'number' ||
+                    (typeof activeRec.netMinutes === 'number' && activeRec.checkOutTime)) && (
+                    <div className="flex justify-between gap-2">
+                      <span>Total Hrs</span>
+                      <span className="font-semibold text-[#111827]">
+                        {typeof activeRec.totalHours === 'number'
+                          ? formatTotalHoursLabel(activeRec.totalHours)
+                          : formatMinutesAsHoursMinutes(activeRec.netMinutes || 0)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {isDateLocked ? (
+                <div className="mt-3 p-2.5 rounded-xl bg-[#F8F9FA] border border-[#EFEFEF] flex items-center gap-2 text-[12px] text-[#6B7280]">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>This past date is locked by Admin Settings.</span>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['Present', 'Late', 'Absent', 'Excused'] as AttendanceStatus[]).map(
+                      (st) => {
+                        const selected = activeCell.status === st;
+                        const activeStyle =
+                          st === 'Present'
+                            ? 'bg-[#F7FCF9] text-emerald-700 border-[#10B981]'
+                            : st === 'Late'
+                            ? 'bg-[#FEFCE8] text-amber-800 border-[#F59E0B]'
+                            : st === 'Absent'
+                            ? 'bg-[#FFF5F5] text-[#CC0000] border-[#CC0000]'
+                            : 'bg-[#F4F5F7] text-[#374151] border-[#9CA3AF]';
+
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() =>
+                              setActiveCell((prev) =>
+                                prev ? { ...prev, status: st } : null
+                              )
+                            }
+                            className={`h-8 px-2.5 rounded-lg text-[12px] font-medium border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                              selected
+                                ? activeStyle
+                                : 'bg-white text-[#6B7280] border-[#EFEFEF] hover:bg-[#F8F9FA]'
+                            }`}
+                          >
+                            {selected && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{st}</span>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+
+                  <div>
+                    <input
+                      type="text"
+                      value={activeCell.notes}
+                      onChange={(e) =>
+                        setActiveCell((prev) =>
+                          prev ? { ...prev, notes: e.target.value } : null
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSavePopover();
+                        }
+                      }}
+                      placeholder="Remark (e.g. Traffic Jam, Client Call)"
+                      className="w-full h-8 bg-[#F8F9FA] border border-[#EFEFEF] rounded-lg px-2.5 text-[12px] text-[#111827] placeholder:text-[#9CA3AF] focus:bg-white focus:outline-none focus:border-[#CC0000]/40"
+                    />
+                    <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                      {['Traffic Jam', 'Client Call', 'Health'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setActiveCell((prev) =>
+                              prev ? { ...prev, notes: preset } : null
+                            )
+                          }
+                          className="px-2 py-0.5 rounded-full bg-[#F8F9FA] hover:bg-[#FFF5F5] text-[10.5px] text-[#6B7280] hover:text-[#CC0000] border border-[#EFEFEF] transition-colors cursor-pointer"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSavePopover}
+                    disabled={savingCell}
+                    className="w-full h-8 rounded-full text-[12px] font-semibold text-white bg-[#CC0000] hover:bg-[#A30000] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {savingCell ? 'Saving...' : 'Save Update'}
+                  </button>
+                </div>
+              )}
+
+              {isAdmin && onEditMember && activeMember && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetDate = activeCell.date;
+                    setActiveCell(null);
+                    onEditMember(activeMember, targetDate);
+                  }}
+                  className="mt-2.5 w-full h-8 rounded-full border border-[#EFEFEF] bg-[#F8F9FA] hover:bg-[#FFF5F5] hover:border-[#CC0000]/25 text-[11.5px] font-medium text-[#111827] hover:text-[#CC0000] transition-colors cursor-pointer"
+                >
+                  Edit Time In/Out &amp; Profile
+                </button>
+              )}
+            </div>,
+            document.body
+          );
+        })()}
 
     </div>
   );

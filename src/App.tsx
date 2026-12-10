@@ -11,6 +11,7 @@ import { LoginView } from './components/LoginView';
 import { MemberDashboard } from './components/member/MemberDashboard';
 import { MemberModal } from './components/MemberModal';
 import { Member } from './types/attendance';
+import { getRecordLunchHours } from './utils/workHours';
 import { Menu, Search, Bell, ChevronDown, LogOut, Settings, FileText } from 'lucide-react';
 
 const ALLOWED_ADMIN_ROUTES: ActiveRoute[] = ['/dashboard', '/roster', '/attendance', '/reports', '/admin'];
@@ -172,7 +173,7 @@ const DashboardContent: React.FC = () => {
       'Status',
       'Check-In',
       'Check-Out',
-      'Lunch (m)',
+      'Lunch (hrs)',
       'TOTAL HRS',
       'Remarks'
     ];
@@ -192,7 +193,7 @@ const DashboardContent: React.FC = () => {
         r.status,
         r.checkInTime || '',
         r.checkOutTime || '',
-        String(r.lunchMinutes || 0),
+        getRecordLunchHours(r).toFixed(2),
         hrs,
         `"${(r.notes || '').replace(/"/g, '""')}"`
       ];
@@ -239,7 +240,7 @@ const DashboardContent: React.FC = () => {
     <div className="min-h-screen bg-[#F4F5F7] lg:p-4 font-sans text-[#111827]">
       
       {/* Pure White Rounded Shell Container (24px Radius) */}
-      <div className="bg-white lg:rounded-[24px] lg:border lg:border-[#EFEFEF] min-h-screen lg:min-h-[calc(100vh-2rem)] flex overflow-hidden">
+      <div className="bg-white lg:rounded-[24px] lg:border lg:border-[#EFEFEF] min-h-screen lg:min-h-[calc(100vh-2rem)] flex overflow-x-clip">
         
         {/* Left Sidebar (230px Fixed Width) */}
         <Sidebar
@@ -437,7 +438,7 @@ const DashboardContent: React.FC = () => {
           </header>
 
           {/* Main Viewport */}
-          <main className="flex-1 px-5 sm:px-7 py-5 overflow-y-auto">
+          <main className="flex-1 px-5 sm:px-7 py-5">
             {effectiveRoute === '/dashboard' && (
               <DashboardOverview
                 onOpenAttendance={() => navigate('/attendance')}

@@ -9,6 +9,7 @@ import {
 import {
   computeHoursFromTimeRange,
   formatHoursValue,
+  getRecordLunchHours,
   parseTimeTo24Hour
 } from '../utils/workHours';
 import { X, Clock, Calendar, Check } from 'lucide-react';
@@ -48,7 +49,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
   const [attStatus, setAttStatus] = useState<AttendanceStatus>('Present');
   const [timeIn, setTimeIn] = useState('');
   const [timeOut, setTimeOut] = useState('');
-  const [lunchMinutes, setLunchMinutes] = useState<number>(60);
+  const [lunchHoursStr, setLunchHoursStr] = useState<string>('1.0');
   const [totalHoursStr, setTotalHoursStr] = useState<string>('0.0');
   const [attNotes, setAttNotes] = useState('');
   const [applyOverride, setApplyOverride] = useState(false);
@@ -86,12 +87,18 @@ export const MemberModal: React.FC<MemberModalProps> = ({
       setAttStatus('Present');
       setTimeIn('');
       setTimeOut('');
-      setLunchMinutes(60);
+      setLunchHoursStr('1.0');
       setTotalHoursStr('0.0');
       setAttNotes('');
       setApplyOverride(false);
     }
   }, [memberToEdit, initialSessionDate, todayDate, isOpen]);
+
+  const parseLunchHours = (raw: string): number => {
+    const parsed = parseFloat(raw);
+    if (isNaN(parsed)) return 0;
+    return Math.min(4.0, Math.max(0, Math.round(parsed * 100) / 100));
+  };
 
   // Populate attendance override fields whenever memberToEdit or sessionDate changes
   useEffect(() => {
@@ -100,24 +107,38 @@ export const MemberModal: React.FC<MemberModalProps> = ({
     if (matchingRecord) {
       const parsedIn = parseTimeTo24Hour(matchingRecord.checkInTime, matchingRecord.checkInAt);
       const parsedOut = parseTimeTo24Hour(matchingRecord.checkOutTime, matchingRecord.checkOutAt);
-      const lunch =
-        typeof matchingRecord.lunchMinutes === 'number' ? matchingRecord.lunchMinutes : 60;
+
+      const hasStoredLunch =
+        typeof matchingRecord.lunchHours === 'number' ||
+        typeof matchingRecord.lunchMinutes === 'number' ||
+        Boolean(matchingRecord.autoLunchDeducted);
+      const storedLunch = hasStoredLunch ? getRecordLunchHours(matchingRecord) : 1.0;
+      const isIncompleteActiveShift =
+        !parsedOut &&
+        storedLunch === 0 &&
+        (matchingRecord.status === 'Present' || matchingRecord.status === 'Late');
+      const effectiveLunch = isIncompleteActiveShift ? 1.0 : storedLunch;
 
       let hrs = 0;
-      if (typeof matchingRecord.totalHours === 'number') {
+      if (matchingRecord.status === 'Absent' || matchingRecord.status === 'Excused') {
+        hrs =
+          typeof matchingRecord.totalHours === 'number'
+            ? Math.min(8.0, Math.max(0, matchingRecord.totalHours))
+            : 0;
+      } else if (typeof matchingRecord.totalHours === 'number') {
         hrs = Math.min(8.0, Math.max(0, matchingRecord.totalHours));
-      } else if (typeof matchingRecord.netHours === 'number') {
+      } else if (typeof matchingRecord.netHours === 'number' && matchingRecord.netHours > 0) {
         hrs = Math.min(8.0, Math.max(0, matchingRecord.netHours));
-      } else if (typeof matchingRecord.netMinutes === 'number') {
+      } else if (typeof matchingRecord.netMinutes === 'number' && matchingRecord.netMinutes > 0) {
         hrs = Math.min(8.0, Math.max(0, matchingRecord.netMinutes / 60));
       } else if (parsedIn && parsedOut) {
-        hrs = computeHoursFromTimeRange(parsedIn, parsedOut, lunch);
+        hrs = computeHoursFromTimeRange(parsedIn, parsedOut, effectiveLunch);
       }
 
       setAttStatus(matchingRecord.status);
       setTimeIn(parsedIn);
       setTimeOut(parsedOut);
-      setLunchMinutes(lunch);
+      setLunchHoursStr(formatHoursValue(effectiveLunch));
       setTotalHoursStr(formatHoursValue(hrs));
       setAttNotes(matchingRecord.notes || '');
       setApplyOverride(true);
@@ -125,7 +146,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
       setAttStatus('Present');
       setTimeIn('');
       setTimeOut('');
-      setLunchMinutes(60);
+      setLunchHoursStr('1.0');
       setTotalHoursStr('0.0');
       setAttNotes('');
       setApplyOverride(Boolean(initialSessionDate));
@@ -134,9 +155,9 @@ export const MemberModal: React.FC<MemberModalProps> = ({
 
   if (!isOpen) return null;
 
-  const recalcTotalHours = (nextIn: string, nextOut: string, nextLunch: number) => {
+  const recalcTotalHours = (nextIn: string, nextOut: string, nextLunchHrs: number) => {
     if (!nextIn || !nextOut) return;
-    const computed = computeHoursFromTimeRange(nextIn, nextOut, nextLunch);
+    const computed = computeHoursFromTimeRange(nextIn, nextOut, nextLunchHrs);
     setTotalHoursStr(formatHoursValue(computed));
   };
 
@@ -146,7 +167,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
     if (nextStatus === 'Absent' || nextStatus === 'Excused') {
       setTotalHoursStr('0.0');
     } else if (timeIn && timeOut) {
-      recalcTotalHours(timeIn, timeOut, lunchMinutes);
+      recalcTotalHours(timeIn, timeOut, parseLunchHours(lunchHoursStr));
     }
   };
 
@@ -154,7 +175,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
     setTimeIn(val);
     setApplyOverride(true);
     if (val && timeOut) {
-      recalcTotalHours(val, timeOut, lunchMinutes);
+      recalcTotalHours(val, timeOut, parseLunchHours(lunchHoursStr));
     }
   };
 
@@ -162,18 +183,23 @@ export const MemberModal: React.FC<MemberModalProps> = ({
     setTimeOut(val);
     setApplyOverride(true);
     if (timeIn && val) {
-      recalcTotalHours(timeIn, val, lunchMinutes);
+      recalcTotalHours(timeIn, val, parseLunchHours(lunchHoursStr));
     }
   };
 
   const handleLunchChange = (val: string) => {
-    const parsed = parseInt(val, 10);
-    const safeLunch = isNaN(parsed) ? 0 : Math.min(480, Math.max(0, parsed));
-    setLunchMinutes(safeLunch);
+    setLunchHoursStr(val);
     setApplyOverride(true);
+    const parsed = parseFloat(val);
+    const safeLunch = isNaN(parsed) ? 0 : Math.min(4.0, Math.max(0, parsed));
     if (timeIn && timeOut) {
       recalcTotalHours(timeIn, timeOut, safeLunch);
     }
+  };
+
+  const handleLunchBlur = () => {
+    const safe = parseLunchHours(lunchHoursStr);
+    setLunchHoursStr(formatHoursValue(safe));
   };
 
   const handleTotalHoursChange = (val: string) => {
@@ -223,7 +249,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
             status: attStatus,
             timeIn24: timeIn,
             timeOut24: timeOut,
-            lunchMinutes,
+            lunchHours: parseLunchHours(lunchHoursStr),
             totalHours: clampedHrs,
             notes: attNotes
           });
@@ -459,15 +485,16 @@ export const MemberModal: React.FC<MemberModalProps> = ({
 
                 <div>
                   <label className="block font-medium text-[#111827] mb-1">
-                    Lunch Break (mins)
+                    Lunch Break (hrs)
                   </label>
                   <input
                     type="number"
                     min={0}
-                    max={480}
-                    step={5}
-                    value={lunchMinutes}
+                    max={4}
+                    step={0.25}
+                    value={lunchHoursStr}
                     onChange={(e) => handleLunchChange(e.target.value)}
+                    onBlur={handleLunchBlur}
                     className="w-full h-9 bg-[#FAFAFA] border border-[#E5E7EB] rounded-lg px-3 text-[#111827] tabular-nums focus:bg-white focus:outline-none focus:border-[#CC0000]/40"
                   />
                 </div>

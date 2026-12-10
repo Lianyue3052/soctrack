@@ -73,6 +73,7 @@ service cloud.firestore {
              data.status in ['Present', 'Late', 'Absent', 'Excused'] &&
              (!('totalHours' in data) || (data.totalHours is number && data.totalHours >= 0 && data.totalHours <= 8)) &&
              (!('netHours' in data) || (data.netHours is number && data.netHours >= 0 && data.netHours <= 8)) &&
+             (!('lunchHours' in data) || (data.lunchHours is number && data.lunchHours >= 0 && data.lunchHours <= 8)) &&
              (!('lunchMinutes' in data) || (data.lunchMinutes is number && data.lunchMinutes >= 0 && data.lunchMinutes <= 480)) &&
              (!('checkInTime' in data) || (data.checkInTime is string && data.checkInTime.size() <= 30)) &&
              (!('checkOutTime' in data) || (data.checkOutTime is string && data.checkOutTime.size() <= 30));

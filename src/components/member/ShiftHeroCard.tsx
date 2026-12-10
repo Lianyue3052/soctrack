@@ -3,7 +3,9 @@ import { Clock, Play, Utensils } from 'lucide-react';
 import { AttendanceRecord } from '../../types/attendance';
 import {
   calculateNetWorkHours,
-  formatMinutesAsClockDuration
+  formatLunchDecimalHours,
+  formatMinutesAsClockDuration,
+  getRecordLunchHours
 } from '../../utils/workHours';
 import { GoalProgressRing } from './GoalProgressRing';
 
@@ -71,17 +73,17 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
 
   // Compute live lunch & net worked metrics (with strict 8h cap and lunch exclusion)
   const metrics = useMemo(() => {
-    const storedLunch = todayRecord?.lunchMinutes || 0;
+    const storedLunchHours = getRecordLunchHours(todayRecord);
 
-    let liveLunchAdd = 0;
+    let liveLunchAddHours = 0;
     if (isOnLunch && todayRecord?.lunchStartAt) {
       const lunchStartMs = Date.parse(todayRecord.lunchStartAt);
       if (!isNaN(lunchStartMs)) {
-        liveLunchAdd = Math.max(0, Math.floor((now.getTime() - lunchStartMs) / 60000));
+        liveLunchAddHours = Math.max(0, (now.getTime() - lunchStartMs) / 3600000);
       }
     }
 
-    const totalLunchMinutes = storedLunch + liveLunchAdd;
+    const totalLunchHours = storedLunchHours + liveLunchAddHours;
 
     if (!todayRecord?.checkInAt || isExcused) {
       return {
@@ -90,7 +92,7 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
         checkInDisplay: todayRecord?.checkInTime || '00:00 PM',
         checkOutDisplay: '',
         hasCheckInValue: Boolean(todayRecord?.checkInTime),
-        lunchDisplay: formatMinutesAsClockDuration(storedLunch),
+        lunchDisplay: formatLunchDecimalHours(storedLunchHours),
         progressPct: 0,
         autoLunchDeducted: false
       };
@@ -100,11 +102,13 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
       const finalNet = calculateNetWorkHours(
         todayRecord.checkInAt,
         todayRecord.checkOutAt,
-        storedLunch,
+        storedLunchHours,
         { applyAutoLunch: true }
       );
       const netMins =
-        typeof todayRecord.netMinutes === 'number'
+        typeof todayRecord.totalHours === 'number'
+          ? Math.min(480, Math.max(0, Math.round(todayRecord.totalHours * 60)))
+          : typeof todayRecord.netMinutes === 'number'
           ? todayRecord.netMinutes
           : finalNet.netMinutes;
       const pct = Math.min(100, Math.round((netMins / 480) * 100));
@@ -115,8 +119,10 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
         checkInDisplay: todayRecord.checkInTime || '—',
         checkOutDisplay: todayRecord.checkOutTime || '',
         hasCheckInValue: true,
-        lunchDisplay: formatMinutesAsClockDuration(
-          todayRecord.autoLunchDeducted ? Math.max(storedLunch, 60) : storedLunch
+        lunchDisplay: formatLunchDecimalHours(
+          todayRecord.autoLunchDeducted
+            ? Math.max(storedLunchHours, 1.0)
+            : storedLunchHours
         ),
         progressPct: pct,
         autoLunchDeducted: Boolean(todayRecord.autoLunchDeducted || finalNet.autoLunchDeducted)
@@ -129,7 +135,7 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
     const liveNet = calculateNetWorkHours(
       todayRecord.checkInAt,
       effectiveEnd,
-      storedLunch,
+      storedLunchHours,
       { applyAutoLunch: false }
     );
 
@@ -139,7 +145,7 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
       checkInDisplay: todayRecord.checkInTime || '—',
       checkOutDisplay: '',
       hasCheckInValue: true,
-      lunchDisplay: formatMinutesAsClockDuration(totalLunchMinutes),
+      lunchDisplay: formatLunchDecimalHours(totalLunchHours),
       progressPct: liveNet.progressPct,
       autoLunchDeducted: false
     };
@@ -282,7 +288,7 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
 
           {metrics.autoLunchDeducted && (
             <div className="mt-0.5 text-[10.5px] text-white/75">
-              1h auto-deducted
+              1.0 hr auto-deducted
             </div>
           )}
         </div>
