@@ -35,7 +35,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const {
     systemRole,
     logout,
-    isFirebaseConnected,
     firebaseError,
     activeMembers
   } = useAttendance();
@@ -231,21 +230,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="line-clamp-2 leading-snug">{firebaseError}</span>
             </div>
           )}
-
-          <div className="flex items-center justify-between px-1">
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-[#6B7280]">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  isFirebaseConnected ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-                aria-hidden="true"
-              />
-              <span>{isFirebaseConnected ? 'Synced' : 'Syncing'}</span>
-            </span>
-            <span className="text-[11px] text-[#6B7280] tabular-nums">
-              {activeMembers.length} active
-            </span>
-          </div>
 
           <button
             type="button"
