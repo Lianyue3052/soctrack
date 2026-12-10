@@ -70,7 +70,12 @@ service cloud.firestore {
              isValidId(data.memberId) &&
              data.memberName is string && data.memberName.size() > 0 && data.memberName.size() <= 100 &&
              data.role is string && data.role.lower() in ['partner', 'trainee'] &&
-             data.status in ['Present', 'Late', 'Absent', 'Excused'];
+             data.status in ['Present', 'Late', 'Absent', 'Excused'] &&
+             (!('totalHours' in data) || (data.totalHours is number && data.totalHours >= 0 && data.totalHours <= 8)) &&
+             (!('netHours' in data) || (data.netHours is number && data.netHours >= 0 && data.netHours <= 8)) &&
+             (!('lunchMinutes' in data) || (data.lunchMinutes is number && data.lunchMinutes >= 0 && data.lunchMinutes <= 480)) &&
+             (!('checkInTime' in data) || (data.checkInTime is string && data.checkInTime.size() <= 30)) &&
+             (!('checkOutTime' in data) || (data.checkOutTime is string && data.checkOutTime.size() <= 30));
     }
 
     // Connection test document

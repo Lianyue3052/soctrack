@@ -61,6 +61,7 @@ export interface AttendanceRecord {
   autoLunchDeducted?: boolean;
   netMinutes?: number; // Clamped 0..480
   netHours?: number; // Clamped 0..8.0
+  totalHours?: number; // Clamped 0..8.0 (admin override or computed netHours)
   notes?: string;
   recordedBy?: string;
   updatedAt?: string;
@@ -69,6 +70,8 @@ export interface AttendanceRecord {
 export interface AppSettings {
   lateCutoffTime: string; // HH:mm 24-hour format e.g. "21:00"
   lockPastDates: boolean;
+  payrollPeriod1StartDay?: number; // Default 1 (1st - 15th)
+  payrollPeriod1EndDay?: number; // Default 15 (16th - End of Month)
   updatedAt?: string;
   updatedBy?: string;
 }

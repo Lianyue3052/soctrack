@@ -1,12 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAttendance, formatTime24To12 } from '../context/AttendanceContext';
-import { Trash2, Plus, Check } from 'lucide-react';
+import { formatOrdinalDay, getPayrollCutoffPeriods } from '../utils/payrollCutoff';
+import { Trash2, Plus, Check, Calendar } from 'lucide-react';
 
 export const AdminSettingsView: React.FC = () => {
   const {
     user,
     appUsers,
     settings,
+    todayDate,
     grantUserRole,
     revokeUserRole,
     updateSettings
@@ -17,9 +19,36 @@ export const AdminSettingsView: React.FC = () => {
   const [cutoffInput, setCutoffInput] = useState(settings.lateCutoffTime);
   const [savedCutoffNotice, setSavedCutoffNotice] = useState(false);
 
+  const [period1StartInput, setPeriod1StartInput] = useState<number>(
+    settings.payrollPeriod1StartDay ?? 1
+  );
+  const [period1EndInput, setPeriod1EndInput] = useState<number>(
+    settings.payrollPeriod1EndDay ?? 15
+  );
+  const [savedScheduleNotice, setSavedScheduleNotice] = useState(false);
+
   useEffect(() => {
     setCutoffInput(settings.lateCutoffTime);
   }, [settings.lateCutoffTime]);
+
+  useEffect(() => {
+    setPeriod1StartInput(settings.payrollPeriod1StartDay ?? 1);
+    setPeriod1EndInput(settings.payrollPeriod1EndDay ?? 15);
+  }, [settings.payrollPeriod1StartDay, settings.payrollPeriod1EndDay]);
+
+  const previewPeriods = useMemo(
+    () => getPayrollCutoffPeriods(todayDate, period1StartInput, period1EndInput),
+    [todayDate, period1StartInput, period1EndInput]
+  );
+
+  const scheduleSummaryText = useMemo(() => {
+    const start = Math.min(27, Math.max(1, period1StartInput));
+    const end = Math.min(28, Math.max(start + 1, period1EndInput));
+    if (start === 1) {
+      return `1st – ${formatOrdinalDay(end)} and ${formatOrdinalDay(end + 1)} – End of Month`;
+    }
+    return `${formatOrdinalDay(start)} – ${formatOrdinalDay(end)} and ${formatOrdinalDay(end + 1)} – ${formatOrdinalDay(start - 1)}`;
+  }, [period1StartInput, period1EndInput]);
 
   const handleGrantSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,13 +64,37 @@ export const AdminSettingsView: React.FC = () => {
     setTimeout(() => setSavedCutoffNotice(false), 2000);
   };
 
+  const handleSavePayrollSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const safeStart = Math.min(27, Math.max(1, Math.floor(period1StartInput || 1)));
+    const safeEnd = Math.min(28, Math.max(safeStart + 1, Math.floor(period1EndInput || 15)));
+    setPeriod1StartInput(safeStart);
+    setPeriod1EndInput(safeEnd);
+    await updateSettings({
+      payrollPeriod1StartDay: safeStart,
+      payrollPeriod1EndDay: safeEnd
+    });
+    setSavedScheduleNotice(true);
+    setTimeout(() => setSavedScheduleNotice(false), 2000);
+  };
+
+  const handleResetDefaultSchedule = async () => {
+    setPeriod1StartInput(1);
+    setPeriod1EndInput(15);
+    await updateSettings({
+      payrollPeriod1StartDay: 1,
+      payrollPeriod1EndDay: 15
+    });
+    setSavedScheduleNotice(true);
+    setTimeout(() => setSavedScheduleNotice(false), 2000);
+  };
+
   const handleToggleLock = async () => {
     await updateSettings({ lockPastDates: !settings.lockPastDates });
   };
 
   return (
     <div className="space-y-5 max-w-3xl">
-      
       {/* 1. Role Manager */}
       <section className="bg-white border border-[#EFEFEF] rounded-[16px] overflow-hidden">
         <div className="p-5 border-b border-[#EFEFEF]">
@@ -94,11 +147,11 @@ export const AdminSettingsView: React.FC = () => {
                   <div className="min-w-0">
                     <div className="text-[14px] font-medium text-[#111827] truncate">
                       {u.email}
-                      {isSelf && <span className="ml-2 text-[12px] text-[#6B7280] font-normal">(You)</span>}
+                      {isSelf && (
+                        <span className="ml-2 text-[12px] text-[#6B7280] font-normal">(You)</span>
+                      )}
                     </div>
-                    {u.name && (
-                      <div className="text-[12px] text-[#6B7280] truncate">{u.name}</div>
-                    )}
+                    {u.name && <div className="text-[12px] text-[#6B7280] truncate">{u.name}</div>}
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
@@ -138,7 +191,11 @@ export const AdminSettingsView: React.FC = () => {
           <div>
             <h2 className="text-[15px] font-semibold text-[#111827]">Auto-Late Cutoff Time</h2>
             <p className="text-[13px] text-[#6B7280] mt-0.5">
-              Trainee self check-ins after <span className="font-medium text-[#111827] tabular-nums">{formatTime24To12(settings.lateCutoffTime)}</span> are automatically marked Late.
+              Trainee self check-ins after{' '}
+              <span className="font-medium text-[#111827] tabular-nums">
+                {formatTime24To12(settings.lateCutoffTime)}
+              </span>{' '}
+              are automatically marked Late.
             </p>
           </div>
 
@@ -167,7 +224,101 @@ export const AdminSettingsView: React.FC = () => {
         </div>
       </section>
 
-      {/* 3. Session Lock */}
+      {/* 3. Payroll Cutoff Schedule */}
+      <section className="bg-white border border-[#EFEFEF] rounded-[16px] p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#CC0000]" />
+              <h2 className="text-[15px] font-semibold text-[#111827]">Payroll Cutoff Schedule</h2>
+            </div>
+            <p className="text-[13px] text-[#6B7280] mt-0.5">
+              Semi-monthly cutoff windows used to reset <span className="font-medium text-[#111827]">TOTAL HRS</span> on the Reports page:{' '}
+              <span className="font-medium text-[#111827]">{scheduleSummaryText}</span>.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetDefaultSchedule}
+            className="h-8 px-3 rounded-full text-[12px] font-medium text-[#6B7280] hover:text-[#CC0000] hover:bg-[#FFF5F5] border border-[#EFEFEF] transition-colors cursor-pointer whitespace-nowrap self-start"
+          >
+            Default (1st–15th / 16th–End)
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSavePayrollSchedule}
+          className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-1"
+        >
+          <div className="grid grid-cols-2 gap-3 flex-1 max-w-sm">
+            <div>
+              <label className="block text-[12px] font-medium text-[#111827] mb-1">
+                Period 1 Start Day
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={27}
+                value={period1StartInput}
+                onChange={(e) => {
+                  const next = parseInt(e.target.value, 10);
+                  setPeriod1StartInput(isNaN(next) ? 1 : next);
+                }}
+                className="w-full h-9 bg-[#F8F9FA] border border-[#EFEFEF] rounded-full px-3.5 text-[13px] font-medium text-[#111827] tabular-nums focus:bg-white focus:outline-none focus:border-[#CC0000]/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-medium text-[#111827] mb-1">
+                Period 1 End Day
+              </label>
+              <input
+                type="number"
+                min={2}
+                max={28}
+                value={period1EndInput}
+                onChange={(e) => {
+                  const next = parseInt(e.target.value, 10);
+                  setPeriod1EndInput(isNaN(next) ? 15 : next);
+                }}
+                className="w-full h-9 bg-[#F8F9FA] border border-[#EFEFEF] rounded-full px-3.5 text-[13px] font-medium text-[#111827] tabular-nums focus:bg-white focus:outline-none focus:border-[#CC0000]/30"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="h-9 px-4 rounded-full text-[13px] font-medium text-[#111827] bg-white hover:bg-[#F8F9FA] border border-[#EFEFEF] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap self-start sm:self-end"
+          >
+            {savedScheduleNotice ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Saved</span>
+              </>
+            ) : (
+              <span>Save Schedule</span>
+            )}
+          </button>
+        </form>
+
+        <div className="bg-[#F8F9FA] border border-[#EFEFEF] rounded-xl px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px] tabular-nums">
+          <div>
+            <span className="text-[#6B7280]">Current Cutoff: </span>
+            <span className="font-semibold text-[#111827]">
+              {previewPeriods.current.startDate} to {previewPeriods.current.endDate}
+            </span>
+          </div>
+          <div>
+            <span className="text-[#6B7280]">Previous Cutoff: </span>
+            <span className="font-semibold text-[#111827]">
+              {previewPeriods.previous.startDate} to {previewPeriods.previous.endDate}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Session Lock */}
       <section className="bg-white border border-[#EFEFEF] rounded-[16px] p-5">
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -196,7 +347,6 @@ export const AdminSettingsView: React.FC = () => {
           </button>
         </div>
       </section>
-
     </div>
   );
 };

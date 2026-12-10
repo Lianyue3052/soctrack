@@ -193,6 +193,9 @@
         "netHours": {
           "type": "number"
         },
+        "totalHours": {
+          "type": "number"
+        },
         "notes": {
           "type": "string",
           "maxLength": 300
@@ -220,6 +223,14 @@
         "lockPastDates": {
           "type": "boolean",
           "description": "Whether past dates are locked from edits"
+        },
+        "payrollPeriod1StartDay": {
+          "type": "number",
+          "description": "Start day of first semi-monthly payroll cutoff period (default 1)"
+        },
+        "payrollPeriod1EndDay": {
+          "type": "number",
+          "description": "End day of first semi-monthly payroll cutoff period (default 15)"
         },
         "updatedAt": {
           "type": "string"

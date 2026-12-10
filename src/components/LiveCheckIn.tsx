@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAttendance } from '../context/AttendanceContext';
-import { AttendanceRecord, AttendanceStatus, MemberRole } from '../types/attendance';
-import { formatMinutesAsHoursMinutes } from '../utils/workHours';
+import { AttendanceRecord, AttendanceStatus, Member, MemberRole } from '../types/attendance';
+import { formatMinutesAsHoursMinutes, formatTotalHoursLabel } from '../utils/workHours';
 import { MemberAvatar } from './member/MemberAvatar';
 import {
   Calendar,
@@ -21,6 +21,7 @@ import {
 interface LiveCheckInProps {
   searchQuery: string;
   onOpenNewMember: () => void;
+  onEditMember?: (member: Member, sessionDate?: string) => void;
 }
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -68,7 +69,8 @@ interface ActiveCellState {
 
 export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
   searchQuery,
-  onOpenNewMember
+  onOpenNewMember,
+  onEditMember
 }) => {
   const {
     activeMembers,
@@ -615,37 +617,80 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                             className="w-4 h-4 rounded border-[#D1D5DB] accent-[#CC0000] cursor-pointer shrink-0"
                           />
 
-                          <MemberAvatar
-                            name={member.name}
-                            avatarUrl={member.avatarUrl}
-                            avatarTheme={member.avatarTheme}
-                            sizeClass="w-8 h-8"
-                            textSizeClass="text-[11px]"
-                          />
+                          {isAdmin && onEditMember ? (
+                            <button
+                              type="button"
+                              onClick={() => onEditMember(member, todayDate)}
+                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group/member"
+                              title={`Edit ${member.name} & attendance log`}
+                            >
+                              <MemberAvatar
+                                name={member.name}
+                                avatarUrl={member.avatarUrl}
+                                avatarTheme={member.avatarTheme}
+                                sizeClass="w-8 h-8"
+                                textSizeClass="text-[11px]"
+                              />
 
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[13px] font-medium text-[#111827] truncate leading-tight">
-                              {member.name}
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                              <span className="text-[11px] text-[#6B7280] leading-tight shrink-0">
-                                {member.role}
-                              </span>
-                              {(member.customStatusEmoji || member.customStatusText) && (
-                                <span
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
-                                  title={`${member.customStatusEmoji || ''} ${member.customStatusText || ''}`.trim()}
-                                >
-                                  {member.customStatusEmoji && (
-                                    <span className="shrink-0">{member.customStatusEmoji}</span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[13px] font-medium text-[#111827] group-hover/member:text-[#CC0000] truncate leading-tight transition-colors">
+                                  {member.name}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                  <span className="text-[11px] text-[#6B7280] leading-tight shrink-0">
+                                    {member.role}
+                                  </span>
+                                  {(member.customStatusEmoji || member.customStatusText) && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                      title={`${member.customStatusEmoji || ''} ${member.customStatusText || ''}`.trim()}
+                                    >
+                                      {member.customStatusEmoji && (
+                                        <span className="shrink-0">{member.customStatusEmoji}</span>
+                                      )}
+                                      {member.customStatusText && (
+                                        <span className="truncate">{member.customStatusText}</span>
+                                      )}
+                                    </span>
                                   )}
-                                  {member.customStatusText && (
-                                    <span className="truncate">{member.customStatusText}</span>
+                                </div>
+                              </div>
+                            </button>
+                          ) : (
+                            <>
+                              <MemberAvatar
+                                name={member.name}
+                                avatarUrl={member.avatarUrl}
+                                avatarTheme={member.avatarTheme}
+                                sizeClass="w-8 h-8"
+                                textSizeClass="text-[11px]"
+                              />
+
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[13px] font-medium text-[#111827] truncate leading-tight">
+                                  {member.name}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                  <span className="text-[11px] text-[#6B7280] leading-tight shrink-0">
+                                    {member.role}
+                                  </span>
+                                  {(member.customStatusEmoji || member.customStatusText) && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                      title={`${member.customStatusEmoji || ''} ${member.customStatusText || ''}`.trim()}
+                                    >
+                                      {member.customStatusEmoji && (
+                                        <span className="shrink-0">{member.customStatusEmoji}</span>
+                                      )}
+                                      {member.customStatusText && (
+                                        <span className="truncate">{member.customStatusText}</span>
+                                      )}
+                                    </span>
                                   )}
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                                </div>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </td>
 
@@ -772,11 +817,13 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                         {rec.lunchMinutes || 0}m{rec.autoLunchDeducted ? ' (Auto)' : ''}
                                       </span>
                                     </div>
-                                    {typeof rec.netMinutes === 'number' && rec.checkOutTime && (
+                                    {(typeof rec.totalHours === 'number' || (typeof rec.netMinutes === 'number' && rec.checkOutTime)) && (
                                       <div className="flex justify-between">
-                                        <span>Credited Hrs</span>
+                                        <span>Total Hrs</span>
                                         <span className="font-semibold text-[#111827]">
-                                          {formatMinutesAsHoursMinutes(rec.netMinutes)}
+                                          {typeof rec.totalHours === 'number'
+                                            ? formatTotalHoursLabel(rec.totalHours)
+                                            : formatMinutesAsHoursMinutes(rec.netMinutes || 0)}
                                         </span>
                                       </div>
                                     )}
@@ -871,6 +918,20 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                       {savingCell ? 'Saving...' : 'Save Update'}
                                     </button>
                                   </div>
+                                )}
+
+                                {isAdmin && onEditMember && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const targetDate = activeCell.date;
+                                      setActiveCell(null);
+                                      onEditMember(member, targetDate);
+                                    }}
+                                    className="mt-2.5 w-full h-7 rounded-full border border-[#EFEFEF] bg-[#F8F9FA] hover:bg-[#FFF5F5] hover:border-[#CC0000]/25 text-[11px] font-medium text-[#111827] hover:text-[#CC0000] transition-colors cursor-pointer"
+                                  >
+                                    Edit Time In/Out &amp; Profile
+                                  </button>
                                 )}
                               </div>
                             )}

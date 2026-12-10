@@ -50,6 +50,20 @@ export interface ProfileStatusUpdatePayload {
   customStatusText: string;
 }
 
+export interface AdminAttendanceOverridePayload {
+  memberId: string;
+  memberName: string;
+  memberEmail: string;
+  role: MemberRole;
+  date: string;
+  status: AttendanceStatus;
+  timeIn24: string;
+  timeOut24: string;
+  lunchMinutes: number;
+  totalHours: number;
+  notes?: string;
+}
+
 interface AttendanceContextType {
   // Auth & RBAC
   user: User | null;
@@ -101,6 +115,7 @@ interface AttendanceContextType {
     status: AttendanceStatus,
     notes?: string
   ) => Promise<void>;
+  saveAdminAttendanceOverride: (payload: AdminAttendanceOverridePayload) => Promise<void>;
 
   // Member Shift, Self Check-In, Profile & Presence Actions (Partner & Trainee)
   selfCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
@@ -150,7 +165,9 @@ export const formatTime24To12 = (time24: string) => {
 
 const DEFAULT_SETTINGS: AppSettings = {
   lateCutoffTime: '21:00', // 9:00 PM
-  lockPastDates: false
+  lockPastDates: false,
+  payrollPeriod1StartDay: 1,
+  payrollPeriod1EndDay: 15
 };
 
 function normalizeAvatarTheme(raw?: unknown): AvatarTheme {
@@ -410,6 +427,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           setSettings({
             lateCutoffTime: d.lateCutoffTime || '21:00',
             lockPastDates: Boolean(d.lockPastDates),
+            payrollPeriod1StartDay:
+              typeof d.payrollPeriod1StartDay === 'number' ? d.payrollPeriod1StartDay : 1,
+            payrollPeriod1EndDay:
+              typeof d.payrollPeriod1EndDay === 'number' ? d.payrollPeriod1EndDay : 15,
             updatedAt: d.updatedAt,
             updatedBy: d.updatedBy
           });
@@ -617,6 +638,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             autoLunchDeducted: Boolean(d.autoLunchDeducted),
             netMinutes: typeof d.netMinutes === 'number' ? d.netMinutes : undefined,
             netHours: typeof d.netHours === 'number' ? d.netHours : undefined,
+            totalHours: typeof d.totalHours === 'number' ? d.totalHours : undefined,
             notes: d.notes || '',
             recordedBy: d.recordedBy || '',
             updatedAt: d.updatedAt
@@ -939,6 +961,66 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await bulkMarkAttendanceForDate(memberIds, selectedDate, status);
   };
 
+  const saveAdminAttendanceOverride = async (payload: AdminAttendanceOverridePayload) => {
+    if (systemRole.toLowerCase() !== 'admin') return;
+    if (!payload.date || !payload.memberId) return;
+
+    const existingRec = records.find(
+      (r) =>
+        r.id === `rec_${payload.date}_${payload.memberId}` ||
+        (r.date === payload.date &&
+          (r.memberId === payload.memberId ||
+            (payload.memberEmail && r.memberEmail?.toLowerCase() === payload.memberEmail.toLowerCase())))
+    );
+    const recordId = existingRec?.id || `rec_${payload.date}_${payload.memberId}`;
+    const nowIso = new Date().toISOString();
+
+    const clampedHours = Math.min(
+      8.0,
+      Math.max(0, Math.round((isFinite(payload.totalHours) ? payload.totalHours : 0) * 100) / 100)
+    );
+    const netMinutes = Math.min(480, Math.max(0, Math.round(clampedHours * 60)));
+    const lunchMinutes = Math.min(480, Math.max(0, Math.round(payload.lunchMinutes || 0)));
+
+    const cleanIn = (payload.timeIn24 || '').trim();
+    const cleanOut = (payload.timeOut24 || '').trim();
+    const checkInTime = cleanIn ? formatTime24To12(cleanIn) : '';
+    const checkOutTime = cleanOut ? formatTime24To12(cleanOut) : '';
+    const checkInAt = cleanIn ? `${payload.date}T${cleanIn}:00` : '';
+    const checkOutAt = cleanOut ? `${payload.date}T${cleanOut}:00` : '';
+
+    const record: AttendanceRecord = {
+      id: recordId,
+      date: payload.date,
+      memberId: payload.memberId,
+      memberEmail: payload.memberEmail.trim().toLowerCase(),
+      memberName: payload.memberName.trim(),
+      role: payload.role,
+      status: payload.status,
+      checkInTime,
+      checkInAt,
+      checkOutTime,
+      checkOutAt,
+      lunchStartAt: '',
+      lunchMinutes,
+      autoLunchDeducted: false,
+      netMinutes,
+      netHours: clampedHours,
+      totalHours: clampedHours,
+      notes: payload.notes !== undefined ? payload.notes.trim() : existingRec?.notes || '',
+      recordedBy: userEmailLower || 'admin',
+      updatedAt: nowIso
+    };
+
+    try {
+      setFirebaseError(null);
+      await setDoc(doc(db, 'attendance_records', recordId), record, { merge: true });
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `attendance_records/${recordId}`);
+      setFirebaseError(err.message);
+    }
+  };
+
   // Partner & Trainee Self Shift Lifecycle
   const findTodayMemberRecord = () => {
     if (!currentMember) return undefined;
@@ -1102,6 +1184,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           autoLunchDeducted: netResult.autoLunchDeducted,
           netMinutes: netResult.netMinutes,
           netHours: netResult.netHours,
+          totalHours: netResult.netHours,
           updatedAt: now.toISOString()
         },
         { merge: true }
@@ -1148,6 +1231,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       autoLunchDeducted: false,
       netMinutes: 0,
       netHours: 0,
+      totalHours: 0,
       notes: cleanReason,
       recordedBy: userEmailLower,
       updatedAt: now.toISOString()
@@ -1494,6 +1578,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updateRemarks,
         bulkMarkAttendance,
         bulkMarkAttendanceForDate,
+        saveAdminAttendanceOverride,
         selfCheckIn,
         memberCheckIn,
         memberStartLunch,

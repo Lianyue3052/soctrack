@@ -43,6 +43,7 @@ const DashboardContent: React.FC = () => {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
   const [memberToEdit, setMemberToEdit] = useState<Member | null>(null);
+  const [memberEditInitialDate, setMemberEditInitialDate] = useState<string | undefined>(undefined);
   const [globalSearch, setGlobalSearch] = useState('');
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -147,12 +148,14 @@ const DashboardContent: React.FC = () => {
   const handleOpenNewMember = () => {
     if (!isAdmin) return;
     setMemberToEdit(null);
+    setMemberEditInitialDate(undefined);
     setIsMemberModalOpen(true);
   };
 
-  const handleEditMember = (member: Member) => {
+  const handleEditMember = (member: Member, sessionDate?: string) => {
     if (!isAdmin) return;
     setMemberToEdit(member);
+    setMemberEditInitialDate(sessionDate);
     setIsMemberModalOpen(true);
   };
 
@@ -170,22 +173,30 @@ const DashboardContent: React.FC = () => {
       'Check-In',
       'Check-Out',
       'Lunch (m)',
-      'Credited Hrs',
+      'TOTAL HRS',
       'Remarks'
     ];
     const sorted = [...records].sort((a, b) => b.date.localeCompare(a.date));
-    const rows = sorted.map((r) => [
-      r.date,
-      `"${r.memberName}"`,
-      `"${r.memberEmail || ''}"`,
-      r.role,
-      r.status,
-      r.checkInTime || '',
-      r.checkOutTime || '',
-      String(r.lunchMinutes || 0),
-      typeof r.netHours === 'number' ? r.netHours.toFixed(2) : '',
-      `"${(r.notes || '').replace(/"/g, '""')}"`
-    ]);
+    const rows = sorted.map((r) => {
+      const hrs =
+        typeof r.totalHours === 'number'
+          ? Math.min(8, Math.max(0, r.totalHours)).toFixed(1)
+          : typeof r.netHours === 'number'
+          ? Math.min(8, Math.max(0, r.netHours)).toFixed(1)
+          : '0.0';
+      return [
+        r.date,
+        `"${r.memberName}"`,
+        `"${r.memberEmail || ''}"`,
+        r.role,
+        r.status,
+        r.checkInTime || '',
+        r.checkOutTime || '',
+        String(r.lunchMinutes || 0),
+        hrs,
+        `"${(r.notes || '').replace(/"/g, '""')}"`
+      ];
+    });
     const csvContent =
       'data:text/csv;charset=utf-8,' +
       [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -438,6 +449,7 @@ const DashboardContent: React.FC = () => {
               <LiveCheckIn
                 searchQuery={globalSearch}
                 onOpenNewMember={handleOpenNewMember}
+                onEditMember={handleEditMember}
               />
             )}
 
@@ -463,6 +475,7 @@ const DashboardContent: React.FC = () => {
           isOpen={isMemberModalOpen}
           onClose={() => setIsMemberModalOpen(false)}
           memberToEdit={memberToEdit}
+          initialSessionDate={memberEditInitialDate}
         />
       )}
 

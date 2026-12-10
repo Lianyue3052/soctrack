@@ -94,3 +94,76 @@ export function calculateNetWorkHours(
     progressPct
   };
 }
+
+/**
+ * Converts a 12-hour ("09:00 AM"), 24-hour ("09:00"), or ISO timestamp string into "HH:MM" (24h).
+ */
+export function parseTimeTo24Hour(
+  displayTime?: string | null,
+  isoTimestamp?: string | null
+): string {
+  if (isoTimestamp) {
+    const parsed = new Date(isoTimestamp);
+    if (!isNaN(parsed.getTime())) {
+      return `${String(parsed.getHours()).padStart(2, '0')}:${String(parsed.getMinutes()).padStart(2, '0')}`;
+    }
+  }
+  if (!displayTime) return '';
+  const trimmed = displayTime.trim();
+  const match12 = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (match12) {
+    let h = parseInt(match12[1], 10);
+    const m = parseInt(match12[2], 10);
+    const period = match12[3].toUpperCase();
+    if (period === 'PM' && h < 12) h += 12;
+    if (period === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const match24 = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (match24) {
+    const h = Math.min(23, Math.max(0, parseInt(match24[1], 10)));
+    const m = Math.min(59, Math.max(0, parseInt(match24[2], 10)));
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+/**
+ * Computes net work hours capped strictly at 8.0 hrs (zero overtime) from HH:MM timeIn/timeOut and lunchMinutes.
+ */
+export function computeHoursFromTimeRange(
+  timeIn24: string,
+  timeOut24: string,
+  lunchMinutes: number = 60
+): number {
+  const mIn = timeIn24.match(/^(\d{2}):(\d{2})$/);
+  const mOut = timeOut24.match(/^(\d{2}):(\d{2})$/);
+  if (!mIn || !mOut) return 0;
+
+  const inMins = parseInt(mIn[1], 10) * 60 + parseInt(mIn[2], 10);
+  const outMins = parseInt(mOut[1], 10) * 60 + parseInt(mOut[2], 10);
+  if (outMins <= inMins) return 0;
+
+  const lunch = Math.max(0, Math.floor(lunchMinutes || 0));
+  const netMins = Math.min(MAX_DAILY_NET_MINUTES, Math.max(0, outMins - inMins - lunch));
+  return Math.round((netMins / 60) * 100) / 100;
+}
+
+export function formatHoursValue(hours: number): string {
+  const safe = Math.min(8.0, Math.max(0, isFinite(hours) ? hours : 0));
+  const rounded = Math.round(safe * 100) / 100;
+  return Math.abs(rounded * 10 - Math.round(rounded * 10)) < 0.001
+    ? rounded.toFixed(1)
+    : rounded.toFixed(2);
+}
+
+export function formatTotalHoursLabel(hours: number): string {
+  const safe = Math.max(0, isFinite(hours) ? hours : 0);
+  const rounded = Math.round(safe * 100) / 100;
+  const formatted =
+    Math.abs(rounded * 10 - Math.round(rounded * 10)) < 0.001
+      ? rounded.toFixed(1)
+      : rounded.toFixed(2);
+  return `${formatted} hrs`;
+}
+
