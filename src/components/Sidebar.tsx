@@ -13,7 +13,7 @@ import {
   X
 } from 'lucide-react';
 
-export type ActiveRoute = '/dashboard' | '/roster' | '/attendance' | '/reports' | '/admin';
+export type ActiveRoute = '/dashboard' | '/partners' | '/attendance' | '/reports' | '/admin';
 
 interface SidebarProps {
   activeRoute: ActiveRoute;
@@ -49,7 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }[] = [
     { route: '/dashboard', label: 'Dashboard', icon: LayoutGrid },
     {
-      route: '/roster',
+      route: '/partners',
       label: 'Partners & Trainees',
       icon: Users,
       badgeCount: pendingMembersCount

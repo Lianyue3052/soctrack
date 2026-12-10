@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 
 interface LiveCheckInProps {
-  searchQuery: string;
+  searchQuery?: string;
   onOpenNewMember: () => void;
   onEditMember?: (member: Member, sessionDate?: string) => void;
 }
@@ -84,7 +84,7 @@ interface ActiveCellState {
 }
 
 export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
-  searchQuery,
+  searchQuery = '',
   onOpenNewMember,
   onEditMember
 }) => {

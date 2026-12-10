@@ -29,6 +29,7 @@ import {
   query, 
   where, 
   orderBy,
+  limit,
   serverTimestamp
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -125,6 +126,7 @@ export {
   query, 
   where, 
   orderBy,
+  limit,
   serverTimestamp
 };
 export type { User };
