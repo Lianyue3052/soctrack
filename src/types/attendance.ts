@@ -38,6 +38,14 @@ export interface AttendanceRecord {
   role: MemberRole;
   status: AttendanceStatus;
   checkInTime: string;
+  checkInAt?: string; // ISO timestamp
+  checkOutTime?: string;
+  checkOutAt?: string; // ISO timestamp
+  lunchStartAt?: string; // ISO timestamp when currently on lunch
+  lunchMinutes?: number; // Total recorded lunch minutes
+  autoLunchDeducted?: boolean;
+  netMinutes?: number; // Clamped 0..480
+  netHours?: number; // Clamped 0..8.0
   notes?: string;
   recordedBy?: string;
   updatedAt?: string;

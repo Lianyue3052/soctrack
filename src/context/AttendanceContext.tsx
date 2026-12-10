@@ -34,6 +34,7 @@ import {
   AttendanceStats,
   AppSettings
 } from '../types/attendance';
+import { calculateNetWorkHours } from '../utils/workHours';
 
 interface AttendanceContextType {
   // Auth & RBAC
@@ -69,8 +70,13 @@ interface AttendanceContextType {
   bulkMarkAttendance: (memberIds: string[], status: AttendanceStatus) => Promise<void>;
   bulkMarkAttendanceForDate: (memberIds: string[], date: string, status: AttendanceStatus, notes?: string) => Promise<void>;
 
-  // Trainee Self Check-In
+  // Member Shift & Self Check-In Actions (Partner & Trainee)
   selfCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
+  memberCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
+  memberStartLunch: () => Promise<boolean>;
+  memberEndLunch: () => Promise<boolean>;
+  memberCheckOut: () => Promise<boolean>;
+  memberSubmitLeave: (reason: string, targetDate?: string) => Promise<boolean>;
 
   // Member CRUD (Admin only)
   addMember: (member: Omit<Member, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -328,7 +334,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // 3. Automatic Role Detection via Firestore
   const userEmailLower = user?.email?.trim().toLowerCase() || '';
 
-  const currentMember = useMemo(() => {
+  const matchedMember = useMemo(() => {
     if (!userEmailLower) return null;
     return members.find((m) => m.email.toLowerCase() === userEmailLower && m.status !== 'Archived') || null;
   }, [members, userEmailLower]);
@@ -342,12 +348,27 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (matchedAppUser?.role === 'partner') return 'partner';
 
     // Active members without privileged role in 'users' default to trainee self check-in
-    if (currentMember) {
-      return 'trainee';
+    if (matchedMember) {
+      return matchedMember.role === 'Partner' ? 'partner' : 'trainee';
     }
 
     return 'unenrolled';
-  }, [user, userEmailLower, appUsers, currentMember]);
+  }, [user, userEmailLower, appUsers, matchedMember]);
+
+  const currentMember: Member | null = useMemo(() => {
+    if (matchedMember) return matchedMember;
+    if (!user || !userEmailLower || systemRole === 'unenrolled') return null;
+    const matchedAppUser = appUsers.find((u) => u.email.toLowerCase() === userEmailLower);
+    return {
+      id: `usr_${user.uid}`,
+      name: matchedAppUser?.name || user.displayName || userEmailLower.split('@')[0],
+      role: systemRole === 'partner' ? 'Partner' : 'Trainee',
+      email: userEmailLower,
+      track: systemRole === 'partner' ? 'Leadership' : 'General',
+      status: 'Active',
+      avatarUrl: user.photoURL || matchedAppUser?.avatarUrl
+    };
+  }, [matchedMember, user, userEmailLower, systemRole, appUsers]);
 
   const roleLoading = Boolean(user) && (!bootstrapChecked || !usersLoaded || !membersLoaded || enrollingAccount);
 
@@ -360,9 +381,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const recordsRef = collection(db, 'attendance_records');
     const recordsQuery =
-      systemRole === 'trainee'
-        ? query(recordsRef, where('memberEmail', '==', userEmailLower))
-        : recordsRef;
+      systemRole === 'admin'
+        ? recordsRef
+        : query(recordsRef, where('memberEmail', '==', userEmailLower));
 
     const unsubRecords = onSnapshot(
       recordsQuery,
@@ -379,6 +400,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             role: d.role === 'Partner' ? 'Partner' : 'Trainee',
             status: d.status,
             checkInTime: d.checkInTime || '',
+            checkInAt: d.checkInAt || undefined,
+            checkOutTime: d.checkOutTime || undefined,
+            checkOutAt: d.checkOutAt || undefined,
+            lunchStartAt: d.lunchStartAt || undefined,
+            lunchMinutes: typeof d.lunchMinutes === 'number' ? d.lunchMinutes : 0,
+            autoLunchDeducted: Boolean(d.autoLunchDeducted),
+            netMinutes: typeof d.netMinutes === 'number' ? d.netMinutes : undefined,
+            netHours: typeof d.netHours === 'number' ? d.netHours : undefined,
             notes: d.notes || '',
             recordedBy: d.recordedBy || '',
             updatedAt: d.updatedAt
@@ -545,7 +574,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     status: AttendanceStatus,
     notes?: string
   ) => {
-    if (systemRole !== 'admin' && systemRole !== 'partner') return;
+    if (systemRole !== 'admin') return;
     if (settings.lockPastDates && targetDate < todayDate) {
       setFirebaseError('Past dates are locked by Admin Settings.');
       return;
@@ -596,7 +625,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Inline remarks update (Admin & Partner only)
   const updateRemarks = async (memberId: string, notes: string) => {
-    if (systemRole !== 'admin' && systemRole !== 'partner') return;
+    if (systemRole !== 'admin') return;
     if (isSelectedDateLocked) {
       setFirebaseError('This past date is locked by Admin Settings.');
       return;
@@ -642,7 +671,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     status: AttendanceStatus,
     notes?: string
   ) => {
-    if (systemRole !== 'admin' && systemRole !== 'partner') return;
+    if (systemRole !== 'admin') return;
     if (settings.lockPastDates && targetDate < todayDate) {
       setFirebaseError('Past dates are locked by Admin Settings.');
       return;
@@ -688,9 +717,26 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await bulkMarkAttendanceForDate(memberIds, selectedDate, status);
   };
 
-  // Trainee Self Check-In
-  const selfCheckIn = async () => {
-    if (systemRole !== 'trainee' || !currentMember || !userEmailLower) return null;
+  // Partner & Trainee Self Shift Lifecycle
+  const findTodayMemberRecord = () => {
+    if (!currentMember) return undefined;
+    const recordId = `rec_${todayDate}_${currentMember.id}`;
+    return records.find(
+      (r) =>
+        r.id === recordId ||
+        (r.date === todayDate &&
+          (r.memberId === currentMember.id || r.memberEmail?.toLowerCase() === userEmailLower))
+    );
+  };
+
+  const memberCheckIn = async () => {
+    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+      return null;
+    }
+    const existing = findTodayMemberRecord();
+    if (existing?.checkInAt || existing?.checkOutAt || existing?.status === 'Excused') {
+      return null;
+    }
 
     const now = new Date();
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
@@ -699,7 +745,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const computedStatus: AttendanceStatus = currentMinutes > cutoffMinutes ? 'Late' : 'Present';
     const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const recordId = `rec_${todayDate}_${currentMember.id}`;
+    const recordId = existing?.id || `rec_${todayDate}_${currentMember.id}`;
 
     const record: AttendanceRecord = {
       id: recordId,
@@ -707,9 +753,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       memberId: currentMember.id,
       memberEmail: userEmailLower,
       memberName: currentMember.name,
-      role: 'Trainee',
+      role: currentMember.role,
       status: computedStatus,
       checkInTime: timeString,
+      checkInAt: now.toISOString(),
+      lunchStartAt: '',
+      lunchMinutes: 0,
+      autoLunchDeducted: false,
+      netMinutes: 0,
+      netHours: 0,
       notes: computedStatus === 'Late' ? `Checked in after ${formatTime24To12(settings.lateCutoffTime)} cutoff` : '',
       recordedBy: userEmailLower,
       updatedAt: now.toISOString()
@@ -723,6 +775,162 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       handleFirestoreError(err, OperationType.WRITE, `attendance_records/${recordId}`);
       setFirebaseError(err.message);
       return null;
+    }
+  };
+
+  const selfCheckIn = memberCheckIn;
+
+  const memberStartLunch = async (): Promise<boolean> => {
+    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+      return false;
+    }
+    const existing = findTodayMemberRecord();
+    if (!existing || !existing.checkInAt || existing.checkOutAt || existing.lunchStartAt) {
+      return false;
+    }
+
+    const now = new Date();
+    try {
+      setFirebaseError(null);
+      await setDoc(
+        doc(db, 'attendance_records', existing.id),
+        {
+          lunchStartAt: now.toISOString(),
+          updatedAt: now.toISOString()
+        },
+        { merge: true }
+      );
+      return true;
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `attendance_records/${existing.id}`);
+      setFirebaseError(err.message);
+      return false;
+    }
+  };
+
+  const memberEndLunch = async (): Promise<boolean> => {
+    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+      return false;
+    }
+    const existing = findTodayMemberRecord();
+    if (!existing || !existing.lunchStartAt || existing.checkOutAt) {
+      return false;
+    }
+
+    const now = new Date();
+    const lunchStartMs = Date.parse(existing.lunchStartAt);
+    const addedMinutes = isNaN(lunchStartMs)
+      ? 0
+      : Math.max(1, Math.round((now.getTime() - lunchStartMs) / 60000));
+    const totalLunchMinutes = (existing.lunchMinutes || 0) + addedMinutes;
+
+    try {
+      setFirebaseError(null);
+      await setDoc(
+        doc(db, 'attendance_records', existing.id),
+        {
+          lunchStartAt: '',
+          lunchMinutes: totalLunchMinutes,
+          updatedAt: now.toISOString()
+        },
+        { merge: true }
+      );
+      return true;
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `attendance_records/${existing.id}`);
+      setFirebaseError(err.message);
+      return false;
+    }
+  };
+
+  const memberCheckOut = async (): Promise<boolean> => {
+    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+      return false;
+    }
+    const existing = findTodayMemberRecord();
+    if (!existing || !existing.checkInAt || existing.checkOutAt || existing.lunchStartAt) {
+      return false;
+    }
+
+    const now = new Date();
+    const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const netResult = calculateNetWorkHours(
+      existing.checkInAt,
+      now,
+      existing.lunchMinutes || 0,
+      { applyAutoLunch: true }
+    );
+
+    try {
+      setFirebaseError(null);
+      await setDoc(
+        doc(db, 'attendance_records', existing.id),
+        {
+          checkOutTime: timeString,
+          checkOutAt: now.toISOString(),
+          lunchStartAt: '',
+          lunchMinutes: netResult.effectiveLunchMinutes,
+          autoLunchDeducted: netResult.autoLunchDeducted,
+          netMinutes: netResult.netMinutes,
+          netHours: netResult.netHours,
+          updatedAt: now.toISOString()
+        },
+        { merge: true }
+      );
+      return true;
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `attendance_records/${existing.id}`);
+      setFirebaseError(err.message);
+      return false;
+    }
+  };
+
+  const memberSubmitLeave = async (reason: string, targetDate?: string): Promise<boolean> => {
+    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+      return false;
+    }
+    const dateStr = targetDate || todayDate;
+    const cleanReason = reason.trim();
+    if (!cleanReason) return false;
+
+    const existing = records.find(
+      (r) =>
+        r.date === dateStr &&
+        (r.memberId === currentMember.id || r.memberEmail?.toLowerCase() === userEmailLower)
+    );
+    const recordId = existing?.id || `rec_${dateStr}_${currentMember.id}`;
+    const now = new Date();
+
+    const leaveRecord: AttendanceRecord = {
+      id: recordId,
+      date: dateStr,
+      memberId: currentMember.id,
+      memberEmail: userEmailLower,
+      memberName: currentMember.name,
+      role: currentMember.role,
+      status: 'Excused',
+      checkInTime: '',
+      checkInAt: '',
+      checkOutTime: '',
+      checkOutAt: '',
+      lunchStartAt: '',
+      lunchMinutes: 0,
+      autoLunchDeducted: false,
+      netMinutes: 0,
+      netHours: 0,
+      notes: cleanReason,
+      recordedBy: userEmailLower,
+      updatedAt: now.toISOString()
+    };
+
+    try {
+      setFirebaseError(null);
+      await setDoc(doc(db, 'attendance_records', recordId), leaveRecord, { merge: true });
+      return true;
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `attendance_records/${recordId}`);
+      setFirebaseError(err.message);
+      return false;
     }
   };
 
@@ -975,6 +1183,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         bulkMarkAttendance,
         bulkMarkAttendanceForDate,
         selfCheckIn,
+        memberCheckIn,
+        memberStartLunch,
+        memberEndLunch,
+        memberCheckOut,
+        memberSubmitLeave,
         addMember,
         updateMember,
         deleteMember,

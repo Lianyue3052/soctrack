@@ -100,20 +100,20 @@ service cloud.firestore {
     match /attendance_records/{recordId} {
       allow get, list: if isSignedIn() && (
         isAdmin() ||
-        isPartnerUser() ||
         resource.data.memberEmail == authEmail()
       );
       allow create: if isSignedIn() && isValidId(recordId) && isValidAttendanceRecord(incoming()) && (
         isAdmin() ||
-        isPartnerUser() ||
-        (incoming().memberEmail == authEmail() && incoming().status in ['Present', 'Late'])
+        (incoming().memberEmail == authEmail() &&
+         incoming().status in ['Present', 'Late', 'Excused'] &&
+         (!('netHours' in incoming()) || (incoming().netHours >= 0 && incoming().netHours <= 8)))
       );
       allow update: if isSignedIn() && isValidId(recordId) && isValidAttendanceRecord(incoming()) && (
         isAdmin() ||
-        isPartnerUser() ||
         (existing().get('memberEmail', '') == authEmail() &&
          incoming().memberEmail == authEmail() &&
-         incoming().status in ['Present', 'Late'])
+         incoming().status in ['Present', 'Late', 'Excused'] &&
+         (!('netHours' in incoming()) || (incoming().netHours >= 0 && incoming().netHours <= 8)))
       );
       allow delete: if isAdmin() && isValidId(recordId);
     }

@@ -114,6 +114,34 @@
           "type": "string",
           "maxLength": 30
         },
+        "checkInAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "checkOutTime": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "checkOutAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lunchStartAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "lunchMinutes": {
+          "type": "number"
+        },
+        "autoLunchDeducted": {
+          "type": "boolean"
+        },
+        "netMinutes": {
+          "type": "number"
+        },
+        "netHours": {
+          "type": "number"
+        },
         "notes": {
           "type": "string",
           "maxLength": 300

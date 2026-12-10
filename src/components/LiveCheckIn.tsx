@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAttendance } from '../context/AttendanceContext';
 import { AttendanceRecord, AttendanceStatus, MemberRole } from '../types/attendance';
+import { formatMinutesAsHoursMinutes } from '../utils/workHours';
 import {
   Calendar,
   ChevronLeft,
@@ -655,13 +656,25 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                           leftBar = 'border-l-[3px] border-l-[#10B981]';
                           titleColor = 'text-[#111827]';
                           statusTitle = 'Present';
-                          subNote = rec.notes || rec.checkInTime || '';
+                          subNote =
+                            rec.notes ||
+                            (rec.checkOutTime && typeof rec.netMinutes === 'number'
+                              ? formatMinutesAsHoursMinutes(rec.netMinutes)
+                              : rec.lunchStartAt
+                              ? 'On Lunch'
+                              : rec.checkInTime || '');
                         } else if (rec?.status === 'Late') {
                           cellBg = 'bg-[#FEFCE8] hover:bg-[#FEF9C3]/70';
                           leftBar = 'border-l-[3px] border-l-[#F59E0B]';
                           titleColor = 'text-[#111827]';
                           statusTitle = 'Late';
-                          subNote = rec.notes || rec.checkInTime || '';
+                          subNote =
+                            rec.notes ||
+                            (rec.checkOutTime && typeof rec.netMinutes === 'number'
+                              ? formatMinutesAsHoursMinutes(rec.netMinutes)
+                              : rec.lunchStartAt
+                              ? 'On Lunch'
+                              : rec.checkInTime || '');
                         } else if (rec?.status === 'Absent') {
                           cellBg = 'bg-[#FFF5F5] hover:bg-[#FEE2E2]/70';
                           leftBar = 'border-l-[3px] border-l-[#CC0000]';
@@ -732,6 +745,32 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                     <X className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
+
+                                {rec && (rec.checkInTime || rec.checkOutTime) && (
+                                  <div className="mt-2.5 p-2 rounded-xl bg-[#F8F9FA] border border-[#EFEFEF] text-[11px] text-[#6B7280] space-y-1 tabular-nums">
+                                    <div className="flex justify-between">
+                                      <span>Shift</span>
+                                      <span className="font-medium text-[#111827]">
+                                        {rec.checkInTime || '—'}
+                                        {rec.checkOutTime ? ` – ${rec.checkOutTime}` : ''}
+                                      </span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                      <span>Lunch Excluded</span>
+                                      <span className="font-medium text-[#111827]">
+                                        {rec.lunchMinutes || 0}m{rec.autoLunchDeducted ? ' (Auto)' : ''}
+                                      </span>
+                                    </div>
+                                    {typeof rec.netMinutes === 'number' && rec.checkOutTime && (
+                                      <div className="flex justify-between">
+                                        <span>Credited Hrs</span>
+                                        <span className="font-semibold text-[#111827]">
+                                          {formatMinutesAsHoursMinutes(rec.netMinutes)}
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
 
                                 {isDateLocked ? (
                                   <div className="mt-3 p-2.5 rounded-xl bg-[#F8F9FA] border border-[#EFEFEF] flex items-center gap-2 text-[12px] text-[#6B7280]">

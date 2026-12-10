@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useAttendance } from '../context/AttendanceContext';
-import { MemberRole } from '../types/attendance';
+import { MemberRole, AttendanceRecord } from '../types/attendance';
+import { calculateNetWorkHours, formatMinutesAsHoursMinutes } from '../utils/workHours';
 import { Download, User as UserIcon } from 'lucide-react';
 
 type RangePreset = 'week' | 'month' | 'custom';
@@ -66,6 +67,21 @@ export const ReportsView: React.FC = () => {
     });
   }, [members, roleFilter]);
 
+  const getRecordNetMinutes = (rec: AttendanceRecord): number => {
+    if (typeof rec.netMinutes === 'number' && rec.netMinutes >= 0) {
+      return Math.min(480, rec.netMinutes);
+    }
+    if (typeof rec.netHours === 'number' && rec.netHours > 0) {
+      return Math.min(480, Math.round(rec.netHours * 60));
+    }
+    if (rec.checkInAt && rec.checkOutAt) {
+      return calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, rec.lunchMinutes || 0, {
+        applyAutoLunch: true
+      }).netMinutes;
+    }
+    return 0;
+  };
+
   const memberSummaries = useMemo(() => {
     return filteredMembers.map((m) => {
       const memRecs = filteredRecords.filter((r) => r.memberId === m.id);
@@ -73,6 +89,7 @@ export const ReportsView: React.FC = () => {
       const late = memRecs.filter((r) => r.status === 'Late').length;
       const absent = memRecs.filter((r) => r.status === 'Absent').length;
       const excused = memRecs.filter((r) => r.status === 'Excused').length;
+      const totalNetMinutes = memRecs.reduce((sum, r) => sum + getRecordNetMinutes(r), 0);
       const total = memRecs.length;
       const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
       return {
@@ -81,6 +98,7 @@ export const ReportsView: React.FC = () => {
         late,
         absent,
         excused,
+        totalNetMinutes,
         total,
         rate
       };
@@ -98,18 +116,42 @@ export const ReportsView: React.FC = () => {
 
   const exportBulkCSV = () => {
     if (filteredRecords.length === 0) return;
-    const headers = ['Date', 'Member Name', 'Email', 'Role', 'Status', 'Time Logged', 'Remarks', 'Recorded By'];
+    const headers = [
+      'Date',
+      'Member Name',
+      'Email',
+      'Role',
+      'Status',
+      'Check-In',
+      'Check-Out',
+      'Lunch (m)',
+      'Auto Lunch',
+      'Credited Hrs',
+      'Remarks',
+      'Recorded By'
+    ];
     const sorted = [...filteredRecords].sort((a, b) => b.date.localeCompare(a.date));
-    const rows = sorted.map((r) => [
-      r.date,
-      `"${r.memberName}"`,
-      `"${r.memberEmail || ''}"`,
-      r.role,
-      r.status,
-      r.checkInTime || '',
-      `"${(r.notes || '').replace(/"/g, '""')}"`,
-      `"${r.recordedBy || ''}"`
-    ]);
+    const rows = sorted.map((r) => {
+      const netMins = getRecordNetMinutes(r);
+      const netHrsDecimal = (netMins / 60).toFixed(2);
+      const lunchMins = r.autoLunchDeducted
+        ? Math.max(r.lunchMinutes || 0, 60)
+        : r.lunchMinutes || 0;
+      return [
+        r.date,
+        `"${r.memberName}"`,
+        `"${r.memberEmail || ''}"`,
+        r.role,
+        r.status,
+        r.checkInTime || '',
+        r.checkOutTime || '',
+        String(lunchMins),
+        r.autoLunchDeducted ? 'Yes' : 'No',
+        netHrsDecimal,
+        `"${(r.notes || '').replace(/"/g, '""')}"`,
+        `"${r.recordedBy || ''}"`
+      ];
+    });
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const link = document.createElement('a');
@@ -251,13 +293,14 @@ export const ReportsView: React.FC = () => {
                 <th className="py-3 px-4 text-right">Late</th>
                 <th className="py-3 px-4 text-right">Absent</th>
                 <th className="py-3 px-4 text-right">Excused</th>
+                <th className="py-3 px-4 text-right">Credited Hrs</th>
                 <th className="py-3 px-4 text-right">Rate</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5E7EB] text-[14px]">
               {memberSummaries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-16 px-4 text-center">
+                  <td colSpan={9} className="py-16 px-4 text-center">
                     <div className="flex flex-col items-center justify-center max-w-xs mx-auto">
                       <div className="w-9 h-9 rounded-full bg-[#F3F4F6] border border-[#E5E7EB] flex items-center justify-center mb-3">
                         <UserIcon className="w-4 h-4 text-[#9CA3AF]" />
@@ -269,7 +312,7 @@ export const ReportsView: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                memberSummaries.map(({ member, present, late, absent, excused, total, rate }) => (
+                memberSummaries.map(({ member, present, late, absent, excused, totalNetMinutes, total, rate }) => (
                   <tr key={member.id} className="hover:bg-[#F9FAFB] transition-colors">
                     <td className="py-[14px] px-4">
                       <div className="font-medium text-[#111827]">{member.name}</div>
@@ -291,6 +334,9 @@ export const ReportsView: React.FC = () => {
                     <td className="py-[14px] px-4 text-right tabular-nums text-[#111827]">{late}</td>
                     <td className="py-[14px] px-4 text-right tabular-nums text-[#111827]">{absent}</td>
                     <td className="py-[14px] px-4 text-right tabular-nums text-[#111827]">{excused}</td>
+                    <td className="py-[14px] px-4 text-right tabular-nums font-medium text-[#111827] whitespace-nowrap">
+                      {totalNetMinutes > 0 ? formatMinutesAsHoursMinutes(totalNetMinutes) : '—'}
+                    </td>
                     <td className="py-[14px] px-4 text-right tabular-nums whitespace-nowrap">
                       <div className="inline-flex items-center gap-2.5 justify-end">
                         <div className="w-16 bg-[#F3F4F6] h-[3px] rounded-full overflow-hidden hidden sm:block">

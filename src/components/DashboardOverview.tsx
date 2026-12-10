@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { useAttendance, formatTime24To12 } from '../context/AttendanceContext';
+import { formatMinutesAsHoursMinutes } from '../utils/workHours';
 import { StatsOverview } from './StatsOverview';
 import { ArrowRight, Clock, ShieldCheck } from 'lucide-react';
 
@@ -97,9 +98,24 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="text-[12px] text-[#6B7280] tabular-nums">
-                        {rec.checkInTime || '—'}
-                      </span>
+                      <div className="text-right tabular-nums">
+                        <div className="text-[12px] text-[#6B7280]">
+                          {rec.checkInTime
+                            ? rec.checkOutTime
+                              ? `${rec.checkInTime} – ${rec.checkOutTime}`
+                              : rec.checkInTime
+                            : '—'}
+                        </div>
+                        {typeof rec.netMinutes === 'number' && rec.checkOutTime ? (
+                          <div className="text-[11px] font-semibold text-[#111827]">
+                            {formatMinutesAsHoursMinutes(rec.netMinutes)}
+                          </div>
+                        ) : rec.lunchStartAt && !rec.checkOutTime ? (
+                          <div className="text-[11px] font-medium text-amber-700">
+                            On Lunch
+                          </div>
+                        ) : null}
+                      </div>
                       <span className={`px-3 py-1 rounded-md text-[12px] font-medium ${badgeStyle}`}>
                         {rec.status}
                       </span>

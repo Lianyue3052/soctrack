@@ -8,13 +8,12 @@ import { RosterDirectory } from './components/RosterDirectory';
 import { ReportsView } from './components/ReportsView';
 import { AdminSettingsView } from './components/AdminSettingsView';
 import { LoginView } from './components/LoginView';
-import { TraineeCheckIn } from './components/TraineeCheckIn';
+import { MemberDashboard } from './components/member/MemberDashboard';
 import { MemberModal } from './components/MemberModal';
 import { Member } from './types/attendance';
 import { Menu, Search, Bell, ChevronDown, LogOut, Settings, FileText } from 'lucide-react';
 
 const ALLOWED_ADMIN_ROUTES: ActiveRoute[] = ['/dashboard', '/roster', '/attendance', '/reports', '/admin'];
-const ALLOWED_PARTNER_ROUTES: ActiveRoute[] = ['/dashboard', '/roster', '/attendance', '/reports'];
 
 function parseRouteFromPath(pathname: string): ActiveRoute {
   if (pathname === '/dashboard') return '/dashboard';
@@ -110,9 +109,9 @@ const DashboardContent: React.FC = () => {
       return;
     }
 
-    if (systemRole === 'trainee') {
-      if (window.location.pathname !== '/check-in') {
-        window.history.replaceState({}, '', '/check-in');
+    if (systemRole === 'trainee' || systemRole === 'partner') {
+      if (window.location.pathname !== '/member') {
+        window.history.replaceState({}, '', '/member');
       }
       return;
     }
@@ -120,17 +119,6 @@ const DashboardContent: React.FC = () => {
     if (systemRole === 'admin') {
       const current = window.location.pathname as ActiveRoute;
       if (!ALLOWED_ADMIN_ROUTES.includes(current)) {
-        window.history.replaceState({}, '', '/attendance');
-        setActiveRoute('/attendance');
-      } else {
-        setActiveRoute(current);
-      }
-      return;
-    }
-
-    if (systemRole === 'partner') {
-      const current = window.location.pathname as ActiveRoute;
-      if (!ALLOWED_PARTNER_ROUTES.includes(current)) {
         window.history.replaceState({}, '', '/attendance');
         setActiveRoute('/attendance');
       } else {
@@ -144,15 +132,14 @@ const DashboardContent: React.FC = () => {
     return <LoginView />;
   }
 
-  // 2. Trainee Self Check-In (/check-in)
-  if (systemRole === 'trainee') {
-    return <TraineeCheckIn />;
+  // 2. Partner & Trainee Member Dashboard (/member)
+  if (systemRole === 'trainee' || systemRole === 'partner') {
+    return <MemberDashboard />;
   }
 
-  // 3. Admin & Partner Workspace
+  // 3. Admin Workspace
   const isAdmin = systemRole === 'admin';
-  const effectiveRoute: ActiveRoute =
-    activeRoute === '/admin' && !isAdmin ? '/attendance' : activeRoute;
+  const effectiveRoute: ActiveRoute = activeRoute;
 
   const handleOpenNewMember = () => {
     if (!isAdmin) return;
@@ -171,7 +158,18 @@ const DashboardContent: React.FC = () => {
       navigate('/reports');
       return;
     }
-    const headers = ['Date', 'Member Name', 'Email', 'Role', 'Status', 'Time Logged', 'Remarks'];
+    const headers = [
+      'Date',
+      'Member Name',
+      'Email',
+      'Role',
+      'Status',
+      'Check-In',
+      'Check-Out',
+      'Lunch (m)',
+      'Credited Hrs',
+      'Remarks'
+    ];
     const sorted = [...records].sort((a, b) => b.date.localeCompare(a.date));
     const rows = sorted.map((r) => [
       r.date,
@@ -180,6 +178,9 @@ const DashboardContent: React.FC = () => {
       r.role,
       r.status,
       r.checkInTime || '',
+      r.checkOutTime || '',
+      String(r.lunchMinutes || 0),
+      typeof r.netHours === 'number' ? r.netHours.toFixed(2) : '',
       `"${(r.notes || '').replace(/"/g, '""')}"`
     ]);
     const csvContent =
