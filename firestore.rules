@@ -1,0 +1,131 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.+\\-@]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(authEmail()));
+    }
+
+    function isAdmin() {
+      return isSignedIn() && userDocExists() &&
+        get(/databases/$(database)/documents/users/$(authEmail())).data.role == 'admin';
+    }
+
+    function isPartnerUser() {
+      return isSignedIn() && userDocExists() &&
+        get(/databases/$(database)/documents/users/$(authEmail())).data.role == 'partner';
+    }
+
+    function isBootstrapPending() {
+      return !exists(/databases/$(database)/documents/settings/bootstrap);
+    }
+
+    function isValidAppUser(data) {
+      return data.email is string && data.email.size() > 3 && data.email.size() <= 120 &&
+             data.role in ['admin', 'partner'];
+    }
+
+    function isValidMember(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.role in ['Partner', 'Trainee'] &&
+             data.email is string && data.email.size() > 0 && data.email.size() <= 120 &&
+             data.status in ['Active', 'Archived', 'On-Leave', 'Graduated'];
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.date is string && data.date.size() == 10 &&
+             isValidId(data.memberId) &&
+             data.memberName is string && data.memberName.size() > 0 && data.memberName.size() <= 100 &&
+             data.role in ['Partner', 'Trainee'] &&
+             data.status in ['Present', 'Late', 'Absent', 'Excused'];
+    }
+
+    // Connection test document
+    match /test/{docId} {
+      allow read: if true;
+    }
+
+    // Privileged users (Admins & Partners granted access by email)
+    match /users/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(userId) && isValidAppUser(incoming()) && (
+        isAdmin() ||
+        (userId == authEmail() && incoming().email == authEmail() && incoming().role == 'admin' && isBootstrapPending())
+      );
+      allow update: if isAdmin() && isValidId(userId) && isValidAppUser(incoming());
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Members roster (Partners & Trainees)
+    match /members/{memberId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(memberId) && isValidMember(incoming()) && (
+        isAdmin() ||
+        (isSignedIn() &&
+         memberId == ('mem_' + request.auth.uid) &&
+         incoming().email == authEmail() &&
+         incoming().role == 'Trainee' &&
+         incoming().status == 'Active')
+      );
+      allow update: if isAdmin() && isValidId(memberId) && isValidMember(incoming());
+      allow delete: if isAdmin() && isValidId(memberId);
+    }
+
+    // Attendance records
+    match /attendance_records/{recordId} {
+      allow get, list: if isSignedIn() && (
+        isAdmin() ||
+        isPartnerUser() ||
+        resource.data.memberEmail == authEmail()
+      );
+      allow create: if isSignedIn() && isValidId(recordId) && isValidAttendanceRecord(incoming()) && (
+        isAdmin() ||
+        isPartnerUser() ||
+        (incoming().memberEmail == authEmail() && incoming().status in ['Present', 'Late'])
+      );
+      allow update: if isSignedIn() && isValidId(recordId) && isValidAttendanceRecord(incoming()) && (
+        isAdmin() ||
+        isPartnerUser() ||
+        (existing().get('memberEmail', '') == authEmail() &&
+         incoming().memberEmail == authEmail() &&
+         incoming().status in ['Present', 'Late'])
+      );
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // Global settings & bootstrap marker
+    match /settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && (
+        isAdmin() ||
+        (settingId == 'bootstrap' && isBootstrapPending())
+      );
+      allow update, delete: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Sold Out Attendance Tracker",
+  "description": "Flat-design attendance tracker dashboard for Partners and Trainees, synced in real-time with Firebase (sold-out-attendance-tracker) and #CC0000 red branding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

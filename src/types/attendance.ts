@@ -1,0 +1,64 @@
+export type SystemRole = 'admin' | 'partner' | 'trainee' | 'unenrolled';
+
+export type MemberRole = 'Partner' | 'Trainee';
+
+export type MemberStatus = 'Active' | 'Archived';
+
+export type AttendanceStatus = 'Present' | 'Late' | 'Absent' | 'Excused';
+
+export interface AppUser {
+  id: string;
+  email: string;
+  name?: string;
+  role: 'admin' | 'partner';
+  avatarUrl?: string;
+  grantedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  role: MemberRole;
+  email: string;
+  track: string;
+  status: MemberStatus;
+  avatarUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  memberId: string;
+  memberEmail?: string;
+  memberName: string;
+  role: MemberRole;
+  status: AttendanceStatus;
+  checkInTime: string;
+  notes?: string;
+  recordedBy?: string;
+  updatedAt?: string;
+}
+
+export interface AppSettings {
+  lateCutoffTime: string; // HH:mm 24-hour format e.g. "21:00"
+  lockPastDates: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface AttendanceStats {
+  totalMembers: number;
+  totalPartners: number;
+  totalTrainees: number;
+  presentCount: number;
+  lateCount: number;
+  absentCount: number;
+  excusedCount: number;
+  overallAttendanceRate: number;
+  partnerAttendanceRate: number;
+  traineeAttendanceRate: number;
+}

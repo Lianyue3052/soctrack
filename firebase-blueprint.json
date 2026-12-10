@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "AppUser": {
+      "title": "AppUser",
+      "description": "Authorized dashboard user with Admin or Partner privilege.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Lowercase Google account email",
+          "maxLength": 120
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name",
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "description": "Privileged dashboard role",
+          "enum": ["admin", "partner"]
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Google profile photo URL"
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "Email of the admin who granted access",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["email", "role"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "An enrolled Partner or Trainee in Sold Out.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Full name",
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "description": "Member role",
+          "enum": ["Partner", "Trainee"]
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email for automatic login matching",
+          "maxLength": 120
+        },
+        "track": {
+          "type": "string",
+          "description": "Assigned cohort or department",
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "description": "Enrollment status",
+          "enum": ["Active", "Archived"]
+        },
+        "avatarUrl": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["name", "role", "email", "status"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily check-in entry for a Partner or Trainee.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "description": "Attendance date (YYYY-MM-DD)",
+          "maxLength": 10
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "memberEmail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "memberName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Partner", "Trainee"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Present", "Late", "Absent", "Excused"]
+        },
+        "checkInTime": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "recordedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["date", "memberId", "memberName", "role", "status"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global attendance rules configured by Admin.",
+      "type": "object",
+      "properties": {
+        "lateCutoffTime": {
+          "type": "string",
+          "description": "24-hour HH:mm cutoff time after which check-ins are marked Late",
+          "maxLength": 5
+        },
+        "lockPastDates": {
+          "type": "boolean",
+          "description": "Whether past dates are locked from edits"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": ["lateCutoffTime", "lockPastDates"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "#entities/AppUser",
+      "description": "Authorized Admin and Partner role grants by email"
+    },
+    "/members/{memberId}": {
+      "schema": "#entities/Member",
+      "description": "Enrolled Partners and Trainees roster"
+    },
+    "/attendance_records/{recordId}": {
+      "schema": "#entities/AttendanceRecord",
+      "description": "Daily attendance records"
+    },
+    "/settings/{settingId}": {
+      "schema": "#entities/AppSettings",
+      "description": "Application attendance configuration and bootstrap state"
+    }
+  }
+}
