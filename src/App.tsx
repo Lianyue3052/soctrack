@@ -234,7 +234,6 @@ const DashboardContent: React.FC = () => {
         <Sidebar
           activeRoute={effectiveRoute}
           navigate={navigate}
-          onOpenNewMember={handleOpenNewMember}
           onQuickExport={handleQuickExport}
           isMobileOpen={isMobileOpen}
           setIsMobileOpen={setIsMobileOpen}

@@ -28,7 +28,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
       setRole(memberToEdit.role);
       setEmail(memberToEdit.email);
       setTrack(memberToEdit.track || 'General');
-      setStatus(memberToEdit.status === 'Archived' ? 'Archived' : 'Active');
+      setStatus(memberToEdit.status);
     } else {
       setName('');
       setRole('Trainee');
@@ -164,6 +164,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
                 className="w-full h-9 bg-[#FAFAFA] border border-[#E5E7EB] rounded-md px-3 text-[#111827] focus:bg-white focus:outline-none focus:border-[#111827]"
               >
                 <option value="Active">Active</option>
+                <option value="Pending">Pending</option>
                 <option value="Archived">Archived</option>
               </select>
             </div>

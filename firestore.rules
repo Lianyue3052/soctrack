@@ -45,7 +45,8 @@ service cloud.firestore {
              (!('avatarTheme' in data) || data.avatarTheme in ['crimson', 'charcoal', 'tint', 'slate']) &&
              (!('customStatusEmoji' in data) || (data.customStatusEmoji is string && data.customStatusEmoji.size() <= 16)) &&
              (!('customStatusText' in data) || (data.customStatusText is string && data.customStatusText.size() <= 32)) &&
-             (!('customStatusUpdatedAt' in data) || (data.customStatusUpdatedAt is string && data.customStatusUpdatedAt.size() <= 40));
+             (!('customStatusUpdatedAt' in data) || (data.customStatusUpdatedAt is string && data.customStatusUpdatedAt.size() <= 40)) &&
+             (!('isOnline' in data) || data.isOnline is bool);
     }
 
     function isValidAppUser(data) {
@@ -56,10 +57,11 @@ service cloud.firestore {
     }
 
     function isValidMember(data) {
-      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+      return ((('name' in data && data.name is string && data.name.size() > 0 && data.name.size() <= 100) ||
+              ('fullName' in data && data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 100))) &&
              data.role is string && data.role.lower() in ['partner', 'trainee'] &&
              data.email is string && data.email.size() > 0 && data.email.size() <= 120 &&
-             data.status in ['Active', 'Archived', 'On-Leave', 'Graduated'] &&
+             data.status is string && data.status.lower() in ['active', 'archived', 'pending', 'on-leave', 'graduated'] &&
              isValidProfileExtras(data);
     }
 
@@ -91,13 +93,14 @@ service cloud.firestore {
          incoming().role == existing().role &&
          incoming().diff(existing()).affectedKeys().hasOnly([
            'name', 'avatarUrl', 'avatarTheme',
-           'customStatusEmoji', 'customStatusText', 'customStatusUpdatedAt', 'updatedAt'
+           'customStatusEmoji', 'customStatusText', 'customStatusUpdatedAt',
+           'isOnline', 'lastSeen', 'updatedAt'
          ]))
       );
       allow delete: if isAdmin() && isValidId(userId);
     }
 
-    // Members roster (Partners & Trainees)
+    // Members roster (Partners & Trainees + Pending self-sign-in queue)
     match /members/{memberId} {
       allow get, list: if isSignedIn() && (isAdmin() || resource.data.email == authEmail());
       allow create: if isValidId(memberId) && isValidMember(incoming()) && (
@@ -106,17 +109,19 @@ service cloud.firestore {
          memberId == ('mem_' + request.auth.uid) &&
          incoming().email == authEmail() &&
          incoming().role.lower() == 'trainee' &&
-         incoming().status == 'Active')
+         incoming().status.lower() == 'pending')
       );
       allow update: if isSignedIn() && isValidId(memberId) && isValidMember(incoming()) && (
         isAdmin() ||
         (existing().email == authEmail() &&
+         existing().status.lower() == 'active' &&
          incoming().email == existing().email &&
          incoming().role == existing().role &&
          incoming().status == existing().status &&
          incoming().diff(existing()).affectedKeys().hasOnly([
-           'name', 'avatarUrl', 'avatarTheme',
-           'customStatusEmoji', 'customStatusText', 'customStatusUpdatedAt', 'updatedAt'
+           'name', 'fullName', 'avatarUrl', 'avatarTheme',
+           'customStatusEmoji', 'customStatusText', 'customStatusUpdatedAt',
+           'isOnline', 'lastSeen', 'updatedAt'
          ]))
       );
       allow delete: if isAdmin() && isValidId(memberId);

@@ -33,7 +33,8 @@ export const MemberDashboard: React.FC = () => {
     memberEndLunch,
     memberCheckOut,
     memberSubmitLeave,
-    updateOwnProfileAndStatus
+    updateOwnProfileAndStatus,
+    setMemberPresence
   } = useAttendance();
 
   const [viewMode, setViewMode] = useState<MemberViewMode>('stage');
@@ -43,6 +44,29 @@ export const MemberDashboard: React.FC = () => {
   const [showNotifPopover, setShowNotifPopover] = useState(false);
 
   const notifRef = useRef<HTMLDivElement>(null);
+  const presenceFnRef = useRef(setMemberPresence);
+  presenceFnRef.current = setMemberPresence;
+
+  // Real-time Online / Offline Presence Tracking (mount + 30s heartbeat + beforeunload)
+  useEffect(() => {
+    if (!currentMember?.id) return;
+
+    void presenceFnRef.current(true).catch(() => {});
+
+    const heartbeatTimer = window.setInterval(() => {
+      void presenceFnRef.current(true).catch(() => {});
+    }, 30000);
+
+    const handleBeforeUnload = () => {
+      void presenceFnRef.current(false).catch(() => {});
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.clearInterval(heartbeatTimer);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [currentMember?.id]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {

@@ -38,6 +38,7 @@ interface MemberAvatarProps {
   sizeClass?: string;
   textSizeClass?: string;
   showLiveDot?: boolean;
+  showOfflineDot?: boolean;
 }
 
 export const MemberAvatar: React.FC<MemberAvatarProps> = ({
@@ -46,7 +47,8 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
   avatarTheme = 'crimson',
   sizeClass = 'w-9 h-9',
   textSizeClass = 'text-[13px]',
-  showLiveDot = false
+  showLiveDot = false,
+  showOfflineDot = false
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -76,12 +78,17 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
         </div>
       )}
 
-      {showLiveDot && (
+      {showLiveDot ? (
         <span
           className="w-2.5 h-2.5 rounded-full bg-[#10B981] border-2 border-white absolute -bottom-0.5 -right-0.5"
           aria-hidden="true"
         />
-      )}
+      ) : showOfflineDot ? (
+        <span
+          className="w-2.5 h-2.5 rounded-full bg-[#9CA3AF] border-2 border-white absolute -bottom-0.5 -right-0.5"
+          aria-hidden="true"
+        />
+      ) : null}
     </div>
   );
 };

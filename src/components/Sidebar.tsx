@@ -18,7 +18,6 @@ export type ActiveRoute = '/dashboard' | '/roster' | '/attendance' | '/reports' 
 interface SidebarProps {
   activeRoute: ActiveRoute;
   navigate: (route: ActiveRoute) => void;
-  onOpenNewMember: () => void;
   onQuickExport: () => void;
   isMobileOpen: boolean;
   setIsMobileOpen: (open: boolean) => void;
@@ -27,7 +26,6 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeRoute,
   navigate,
-  onOpenNewMember,
   onQuickExport,
   isMobileOpen,
   setIsMobileOpen
@@ -36,27 +34,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
     systemRole,
     logout,
     firebaseError,
-    activeMembers
+    pendingMembersCount
   } = useAttendance();
 
-  const isAdmin = systemRole === 'admin';
+  const isAdmin = systemRole.toLowerCase() === 'admin';
 
   const navItems: {
     route: ActiveRoute;
     label: string;
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
     hasPlusAction?: boolean;
+    badgeCount?: number;
     adminOnly?: boolean;
   }[] = [
     { route: '/dashboard', label: 'Dashboard', icon: LayoutGrid },
-    { route: '/roster', label: 'Partners & Trainees', icon: Users },
+    {
+      route: '/roster',
+      label: 'Partners & Trainees',
+      icon: Users,
+      badgeCount: pendingMembersCount
+    },
     { route: '/attendance', label: 'Attendance', icon: CalendarCheck2 },
     { route: '/reports', label: 'Reports', icon: FileText, hasPlusAction: true },
     { route: '/admin', label: 'Admin Settings', icon: Settings, adminOnly: true }
   ];
 
   const visibleNavItems = navItems.filter((item) => !item.adminOnly || isAdmin);
-  const avatarSamples = activeMembers.slice(0, 3);
 
   return (
     <>
@@ -135,6 +138,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </button>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span
+                        className="px-1.5 py-0.5 rounded-full bg-[#CC0000] text-white text-[10px] font-bold leading-none tabular-nums"
+                        title={`${item.badgeCount} pending sign-in request(s)`}
+                      >
+                        {item.badgeCount}
+                      </span>
+                    )}
                     {item.hasPlusAction && (
                       <button
                         type="button"
@@ -160,66 +171,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               );
             })}
           </nav>
-
-          {/* Quick Add New Members Card (Mid-Bottom, Admin Only) */}
-          {isAdmin && (
-            <div className="mt-8 bg-[#F8F9FA] rounded-[20px] p-5 text-center border border-[#EFEFEF]">
-              <div className="flex items-center justify-center -space-x-2 mb-3">
-                {avatarSamples.length > 0 ? (
-                  avatarSamples.map((m, idx) =>
-                    m.avatarUrl ? (
-                      <img
-                        key={m.id}
-                        src={m.avatarUrl}
-                        alt={m.name}
-                        className="w-8 h-8 rounded-full border-2 border-white object-cover"
-                        style={{ zIndex: 3 - idx }}
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <div
-                        key={m.id}
-                        className="w-8 h-8 rounded-full border-2 border-white bg-[#111827] text-white text-[11px] font-semibold flex items-center justify-center"
-                        style={{ zIndex: 3 - idx }}
-                      >
-                        {m.name.charAt(0).toUpperCase()}
-                      </div>
-                    )
-                  )
-                ) : (
-                  <>
-                    <div className="w-8 h-8 rounded-full border-2 border-white bg-[#111827] text-white text-[11px] font-semibold flex items-center justify-center z-30">
-                      P
-                    </div>
-                    <div className="w-8 h-8 rounded-full border-2 border-white bg-[#CC0000] text-white text-[11px] font-semibold flex items-center justify-center z-20">
-                      S
-                    </div>
-                    <div className="w-8 h-8 rounded-full border-2 border-white bg-[#E5E7EB] text-[#111827] text-[11px] font-semibold flex items-center justify-center z-10">
-                      T
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="text-[13px] font-bold text-[#111827] leading-snug mb-3.5">
-                Quick Add New
-                <br />
-                Members
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenNewMember();
-                  setIsMobileOpen(false);
-                }}
-                className="w-full h-9 px-3 rounded-full text-[12px] font-semibold text-white bg-[#CC0000] hover:bg-[#A30000] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Person</span>
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Bottom Utility Links */}

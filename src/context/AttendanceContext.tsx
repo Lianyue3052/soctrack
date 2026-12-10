@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
   auth,
   db,
@@ -24,6 +24,7 @@ import {
   onSnapshot,
   query,
   where,
+  serverTimestamp,
   handleFirestoreError,
   OperationType
 } from '../lib/firebase';
@@ -32,6 +33,7 @@ import {
   AppUser,
   Member,
   MemberRole,
+  MemberStatus,
   AvatarTheme,
   AttendanceRecord,
   AttendanceStatus,
@@ -56,6 +58,7 @@ interface AttendanceContextType {
   systemRole: SystemRole;
   currentMember: Member | null;
   ownAppUser: AppUser | null;
+  ownMemberStatus: MemberStatus | null;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<boolean>;
   signUpWithEmail: (payload: {
@@ -71,6 +74,7 @@ interface AttendanceContextType {
   appUsers: AppUser[];
   members: Member[];
   activeMembers: Member[];
+  pendingMembersCount: number;
   records: AttendanceRecord[];
   selectedDate: string;
   setSelectedDate: (date: string) => void;
@@ -98,7 +102,7 @@ interface AttendanceContextType {
     notes?: string
   ) => Promise<void>;
 
-  // Member Shift, Self Check-In & Profile Customization Actions (Partner & Trainee)
+  // Member Shift, Self Check-In, Profile & Presence Actions (Partner & Trainee)
   selfCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
   memberCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
   memberStartLunch: () => Promise<boolean>;
@@ -106,11 +110,14 @@ interface AttendanceContextType {
   memberCheckOut: () => Promise<boolean>;
   memberSubmitLeave: (reason: string, targetDate?: string) => Promise<boolean>;
   updateOwnProfileAndStatus: (payload: ProfileStatusUpdatePayload) => Promise<boolean>;
+  setMemberPresence: (online: boolean) => Promise<void>;
 
-  // Member CRUD (Admin only)
+  // Member CRUD & Approval (Admin only)
   addMember: (member: Omit<Member, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateMember: (id: string, updates: Partial<Member>) => Promise<void>;
   deleteMember: (id: string) => Promise<void>;
+  approveMember: (id: string, assignedRole: MemberRole) => Promise<void>;
+  declineMember: (id: string) => Promise<void>;
 
   // Admin Settings Actions (Admin only)
   grantUserRole: (email: string, role: 'admin' | 'partner', name?: string) => Promise<void>;
@@ -161,6 +168,17 @@ function normalizeAppUserRole(raw?: unknown): 'admin' | 'partner' {
   return String(raw || '').trim().toLowerCase() === 'admin' ? 'admin' : 'partner';
 }
 
+function parseTimestampMs(val: any): number | null {
+  if (!val) return null;
+  if (typeof val.toMillis === 'function') return val.toMillis();
+  if (typeof val === 'number' && isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
 function parseAppUserDoc(id: string, d: Record<string, any>): AppUser {
   return {
     id,
@@ -172,6 +190,8 @@ function parseAppUserDoc(id: string, d: Record<string, any>): AppUser {
     customStatusEmoji: d.customStatusEmoji || '',
     customStatusText: d.customStatusText || '',
     customStatusUpdatedAt: d.customStatusUpdatedAt || '',
+    isOnline: Boolean(d.isOnline),
+    lastSeenMs: parseTimestampMs(d.lastSeen),
     grantedBy: d.grantedBy || '',
     createdAt: d.createdAt,
     updatedAt: d.updatedAt
@@ -179,11 +199,18 @@ function parseAppUserDoc(id: string, d: Record<string, any>): AppUser {
 }
 
 function parseMemberDoc(id: string, d: Record<string, any>): Member {
-  const normalizedStatus =
-    String(d.status || '').trim().toLowerCase() === 'archived' ? 'Archived' : 'Active';
+  const statusLower = String(d.status || '').trim().toLowerCase();
+  const normalizedStatus: MemberStatus =
+    statusLower === 'pending'
+      ? 'Pending'
+      : statusLower === 'archived'
+      ? 'Archived'
+      : 'Active';
+  const resolvedName = d.fullName || d.name || 'Unnamed';
   return {
     id,
-    name: d.name || 'Unnamed',
+    name: resolvedName,
+    fullName: d.fullName || resolvedName,
     role: normalizeMemberRole(d.role),
     email: String(d.email || '').trim().toLowerCase(),
     track: d.track || 'General',
@@ -193,6 +220,8 @@ function parseMemberDoc(id: string, d: Record<string, any>): Member {
     customStatusEmoji: d.customStatusEmoji || '',
     customStatusText: d.customStatusText || '',
     customStatusUpdatedAt: d.customStatusUpdatedAt || '',
+    isOnline: Boolean(d.isOnline),
+    lastSeenMs: parseTimestampMs(d.lastSeen),
     createdAt: d.createdAt,
     updatedAt: d.updatedAt
   };
@@ -222,6 +251,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isFirebaseConnected, setIsFirebaseConnected] = useState(false);
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
   const [enrollingAccount, setEnrollingAccount] = useState(false);
+  const autoPendingAttemptedRef = useRef<Set<string>>(new Set());
 
   const formatAuthError = (err: any): string => {
     const code = err?.code || '';
@@ -399,6 +429,56 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [user, userEmailLower]);
 
+  // 2B. Auto-create a pending self-sign-in request if authenticated user is not yet in users or members
+  useEffect(() => {
+    if (
+      !user ||
+      !userEmailLower ||
+      !bootstrapChecked ||
+      !ownUserLoaded ||
+      !ownMemberLoaded ||
+      enrollingAccount
+    ) {
+      return;
+    }
+    if (ownAppUser || ownMember) return;
+    if (autoPendingAttemptedRef.current.has(user.uid)) return;
+    autoPendingAttemptedRef.current.add(user.uid);
+
+    const memberId = `mem_${user.uid}`;
+    const resolvedName = (
+      user.displayName ||
+      userEmailLower.split('@')[0] ||
+      'New Member'
+    ).trim();
+
+    setDoc(doc(db, 'members', memberId), {
+      id: memberId,
+      fullName: resolvedName,
+      name: resolvedName,
+      email: userEmailLower,
+      role: 'Trainee',
+      track: 'General',
+      status: 'pending',
+      avatarUrl: user.photoURL || '',
+      avatarTheme: 'crimson',
+      isOnline: false,
+      createdAt: serverTimestamp(),
+      updatedAt: new Date().toISOString()
+    }).catch((err: any) => {
+      console.warn('Auto pending signup note:', err?.code || err?.message);
+    });
+  }, [
+    user,
+    userEmailLower,
+    bootstrapChecked,
+    ownUserLoaded,
+    ownMemberLoaded,
+    enrollingAccount,
+    ownAppUser,
+    ownMember
+  ]);
+
   // 3. Case-Insensitive Role Normalization (.toLowerCase())
   const systemRole: SystemRole = useMemo(() => {
     if (!user || !userEmailLower) return 'unenrolled';
@@ -407,7 +487,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (appRole === 'admin') return 'admin';
     if (appRole === 'partner') return 'partner';
 
-    if (ownMember && ownMember.status !== 'Archived') {
+    if (ownMember && ownMember.status === 'Active') {
       const memRole = ownMember.role?.toLowerCase();
       if (memRole === 'partner') return 'partner';
       if (memRole === 'trainee') return 'trainee';
@@ -420,8 +500,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     Boolean(user) &&
     (!bootstrapChecked || !ownUserLoaded || !ownMemberLoaded || enrollingAccount);
 
+  const ownMemberStatus: MemberStatus | null = ownMember?.status || null;
+
   const currentMember: Member | null = useMemo(() => {
-    if (ownMember && ownMember.status !== 'Archived') {
+    if (ownMember && ownMember.status === 'Active') {
       return {
         ...ownMember,
         name: ownMember.name || ownAppUser?.name || user?.displayName || userEmailLower.split('@')[0],
@@ -616,22 +698,25 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const ownUserSnap = await getDoc(doc(db, 'users', emailLower));
 
       if (bootstrapSnap.exists() && !ownUserSnap.exists()) {
+        autoPendingAttemptedRef.current.add(cred.user.uid);
         const ownMemberSnap = await getDocs(
           query(collection(db, 'members'), where('email', '==', emailLower))
         );
         if (ownMemberSnap.empty) {
           const memberId = `mem_${cred.user.uid}`;
-          const now = new Date().toISOString();
+          const resolvedName = cleanName || emailLower.split('@')[0];
           await setDoc(doc(db, 'members', memberId), {
             id: memberId,
-            name: cleanName || emailLower.split('@')[0],
+            fullName: resolvedName,
+            name: resolvedName,
             role: 'Trainee',
             email: emailLower,
             track: cleanTrack,
-            status: 'Active',
+            status: 'pending',
             avatarTheme: 'crimson',
-            createdAt: now,
-            updatedAt: now
+            isOnline: false,
+            createdAt: serverTimestamp(),
+            updatedAt: new Date().toISOString()
           });
         }
       }
@@ -658,9 +743,42 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const setMemberPresence = useCallback(
+    async (online: boolean): Promise<void> => {
+      if (!user || !userEmailLower) return;
+      const nowIso = new Date().toISOString();
+      const writes: Promise<void>[] = [];
+      if (ownMember && ownMember.status === 'Active') {
+        writes.push(
+          updateDoc(doc(db, 'members', ownMember.id), {
+            isOnline: online,
+            lastSeen: serverTimestamp(),
+            updatedAt: nowIso
+          })
+        );
+      }
+      if (ownAppUser) {
+        writes.push(
+          updateDoc(doc(db, 'users', userEmailLower), {
+            isOnline: online,
+            lastSeen: serverTimestamp(),
+            updatedAt: nowIso
+          })
+        );
+      }
+      if (writes.length > 0) {
+        await Promise.all(writes);
+      }
+    },
+    [user, userEmailLower, ownMember, ownAppUser]
+  );
+
   const logout = async () => {
     try {
       setFirebaseError(null);
+      if (user && systemRole.toLowerCase() !== 'admin') {
+        await setMemberPresence(false).catch(() => {});
+      }
       await fbSignOut(auth);
     } catch (err: any) {
       console.warn('Sign Out Note:', err);
@@ -1183,6 +1301,39 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const approveMember = async (id: string, assignedRole: MemberRole) => {
+    if (systemRole.toLowerCase() !== 'admin') return;
+    const existingMember = members.find((m) => m.id === id);
+    const now = new Date().toISOString();
+
+    try {
+      setFirebaseError(null);
+      await setDoc(
+        doc(db, 'members', id),
+        {
+          role: assignedRole,
+          status: 'active',
+          updatedAt: now
+        },
+        { merge: true }
+      );
+      if (existingMember?.email) {
+        await syncPartnerPrivilege(
+          existingMember.email,
+          assignedRole === 'Partner',
+          existingMember.name
+        );
+      }
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.UPDATE, `members/${id}`);
+      setFirebaseError(err.message);
+    }
+  };
+
+  const declineMember = async (id: string) => {
+    await deleteMember(id);
+  };
+
   // Admin Settings: Role Manager & Config
   const grantUserRole = async (email: string, role: 'admin' | 'partner', name?: string) => {
     if (systemRole.toLowerCase() !== 'admin') return;
@@ -1252,6 +1403,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return members.filter((m) => m.status === 'Active');
   }, [members]);
 
+  const pendingMembersCount = useMemo(() => {
+    return members.filter((m) => m.status === 'Pending').length;
+  }, [members]);
+
   // Compute daily stats on selectedDate for Active members
   const stats: AttendanceStats = useMemo(() => {
     const totalMembers = activeMembers.length;
@@ -1315,6 +1470,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         systemRole,
         currentMember,
         ownAppUser,
+        ownMemberStatus,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
@@ -1323,6 +1479,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         appUsers,
         members,
         activeMembers,
+        pendingMembersCount,
         records,
         selectedDate,
         setSelectedDate,
@@ -1344,9 +1501,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         memberCheckOut,
         memberSubmitLeave,
         updateOwnProfileAndStatus,
+        setMemberPresence,
         addMember,
         updateMember,
         deleteMember,
+        approveMember,
+        declineMember,
         grantUserRole,
         revokeUserRole,
         updateSettings,

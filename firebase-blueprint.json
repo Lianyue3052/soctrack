@@ -41,6 +41,12 @@
           "type": "string",
           "maxLength": 40
         },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastSeen": {
+          "type": "string"
+        },
         "grantedBy": {
           "type": "string",
           "description": "Email of the admin who granted access",
@@ -57,12 +63,17 @@
     },
     "Member": {
       "title": "Member",
-      "description": "An enrolled Partner or Trainee in Sold Out.",
+      "description": "An enrolled or pending Partner or Trainee in Sold Out.",
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
           "description": "Full name",
+          "maxLength": 100
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Full name on self-sign-in request",
           "maxLength": 100
         },
         "role": {
@@ -83,7 +94,7 @@
         "status": {
           "type": "string",
           "description": "Enrollment status",
-          "enum": ["Active", "Archived"]
+          "enum": ["Active", "Archived", "Pending", "active", "archived", "pending"]
         },
         "avatarUrl": {
           "type": "string"
@@ -104,6 +115,12 @@
         "customStatusUpdatedAt": {
           "type": "string",
           "maxLength": 40
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "lastSeen": {
+          "type": "string"
         },
         "createdAt": {
           "type": "string"

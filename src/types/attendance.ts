@@ -2,7 +2,7 @@ export type SystemRole = 'admin' | 'partner' | 'trainee' | 'unenrolled';
 
 export type MemberRole = 'Partner' | 'Trainee';
 
-export type MemberStatus = 'Active' | 'Archived';
+export type MemberStatus = 'Active' | 'Pending' | 'Archived';
 
 export type AttendanceStatus = 'Present' | 'Late' | 'Absent' | 'Excused';
 
@@ -18,6 +18,8 @@ export interface AppUser {
   customStatusEmoji?: string;
   customStatusText?: string;
   customStatusUpdatedAt?: string;
+  isOnline?: boolean;
+  lastSeenMs?: number | null;
   grantedBy?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -26,6 +28,7 @@ export interface AppUser {
 export interface Member {
   id: string;
   name: string;
+  fullName?: string;
   role: MemberRole;
   email: string;
   track: string;
@@ -35,6 +38,8 @@ export interface Member {
   customStatusEmoji?: string;
   customStatusText?: string;
   customStatusUpdatedAt?: string;
+  isOnline?: boolean;
+  lastSeenMs?: number | null;
   createdAt?: string;
   updatedAt?: string;
 }

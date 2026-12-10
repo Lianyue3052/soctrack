@@ -33,6 +33,7 @@ export const LoginView: React.FC = () => {
     authLoading,
     roleLoading,
     systemRole,
+    ownMemberStatus,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
@@ -161,11 +162,21 @@ export const LoginView: React.FC = () => {
                 </p>
               </div>
 
-              <div className="p-4 rounded-xl bg-[#FFF5F5] border border-[#CC0000]/25 text-[13px] text-[#111827] space-y-1">
-                <p className="font-medium text-[#111827]">
-                  Your email is not enrolled yet. Contact an Admin for access.
+              <div className="p-4 rounded-xl bg-[#FFF5F5] border border-[#CC0000]/25 text-[13px] text-[#111827] space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-[#111827]">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                  <span>
+                    {ownMemberStatus === 'Archived'
+                      ? 'Your account has been archived. Contact an Admin.'
+                      : 'Request pending Admin approval.'}
+                  </span>
+                </div>
+                <p className="text-[12px] text-[#6B7280]">
+                  {ownMemberStatus === 'Archived'
+                    ? 'You can sign out below or contact your administrator.'
+                    : 'This page will automatically open your check-in workspace the moment an Admin clicks Accept.'}
                 </p>
-                <p className="text-[12px] text-[#6B7280] truncate">
+                <p className="text-[12px] text-[#6B7280] truncate pt-0.5">
                   Signed in as {user?.email}
                 </p>
               </div>
