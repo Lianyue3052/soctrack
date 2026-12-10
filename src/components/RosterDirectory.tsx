@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useAttendance } from '../context/AttendanceContext';
 import { Member, MemberRole, MemberStatus } from '../types/attendance';
+import { MemberAvatar } from './member/MemberAvatar';
 import { 
   Search, 
   Plus,
@@ -158,24 +159,27 @@ export const RosterDirectory: React.FC<RosterDirectoryProps> = ({
             ) : (
               filteredMembers.map((m) => (
                 <tr key={m.id} className="hover:bg-[#F9FAFB] transition-colors">
-                  {/* Full Name */}
+                  {/* Full Name + Live Custom Status */}
                   <td className="py-[14px] px-4">
-                    <div className="flex items-center gap-2.5">
-                      {m.avatarUrl ? (
-                        <img
-                          src={m.avatarUrl}
-                          alt={m.name}
-                          className="w-7 h-7 rounded-full border border-[#E5E7EB] shrink-0 object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                      ) : (
-                        <div className="w-7 h-7 rounded-full bg-[#F3F4F6] border border-[#E5E7EB] text-[#6B7280] flex items-center justify-center text-[11px] font-semibold shrink-0">
-                          {m.name.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <span className="font-medium text-[#111827] text-[14px] truncate">
-                        {m.name}
-                      </span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <MemberAvatar
+                        name={m.name}
+                        avatarUrl={m.avatarUrl}
+                        avatarTheme={m.avatarTheme}
+                        sizeClass="w-7 h-7"
+                        textSizeClass="text-[11px]"
+                      />
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        <span className="font-medium text-[#111827] text-[14px] truncate">
+                          {m.name}
+                        </span>
+                        {(m.customStatusEmoji || m.customStatusText) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[11px] font-medium text-[#111827] whitespace-nowrap">
+                            {m.customStatusEmoji && <span>{m.customStatusEmoji}</span>}
+                            {m.customStatusText && <span>{m.customStatusText}</span>}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </td>
 

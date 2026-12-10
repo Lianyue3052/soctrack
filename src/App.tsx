@@ -98,25 +98,26 @@ const DashboardContent: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Role-based automatic route enforcement
+  // Role-based automatic route enforcement (case-insensitive)
   useEffect(() => {
     if (authLoading || roleLoading) return;
+    const roleLower = systemRole.toLowerCase();
 
-    if (!user || systemRole === 'unenrolled') {
+    if (!user || roleLower === 'unenrolled') {
       if (window.location.pathname !== '/login') {
         window.history.replaceState({}, '', '/login');
       }
       return;
     }
 
-    if (systemRole === 'trainee' || systemRole === 'partner') {
+    if (roleLower === 'trainee' || roleLower === 'partner') {
       if (window.location.pathname !== '/member') {
         window.history.replaceState({}, '', '/member');
       }
       return;
     }
 
-    if (systemRole === 'admin') {
+    if (roleLower === 'admin') {
       const current = window.location.pathname as ActiveRoute;
       if (!ALLOWED_ADMIN_ROUTES.includes(current)) {
         window.history.replaceState({}, '', '/attendance');
@@ -127,18 +128,20 @@ const DashboardContent: React.FC = () => {
     }
   }, [user, authLoading, roleLoading, systemRole]);
 
+  const roleLower = systemRole.toLowerCase();
+
   // 1. Auth Gate (/login)
-  if (authLoading || roleLoading || !user || systemRole === 'unenrolled') {
+  if (authLoading || roleLoading || !user || roleLower === 'unenrolled') {
     return <LoginView />;
   }
 
   // 2. Partner & Trainee Member Dashboard (/member)
-  if (systemRole === 'trainee' || systemRole === 'partner') {
+  if (roleLower === 'trainee' || roleLower === 'partner') {
     return <MemberDashboard />;
   }
 
   // 3. Admin Workspace
-  const isAdmin = systemRole === 'admin';
+  const isAdmin = roleLower === 'admin';
   const effectiveRoute: ActiveRoute = activeRoute;
 
   const handleOpenNewMember = () => {

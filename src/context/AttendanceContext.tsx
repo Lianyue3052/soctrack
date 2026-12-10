@@ -1,23 +1,25 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
-import { 
-  auth, 
-  db, 
-  googleProvider, 
-  signInWithPopup, 
+import {
+  auth,
+  db,
+  googleProvider,
+  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   updateProfile,
-  fbSignOut, 
-  onAuthStateChanged, 
-  User, 
-  collection, 
-  doc, 
+  fbSignOut,
+  onAuthStateChanged,
+  User,
+  collection,
+  doc,
+  getDoc,
   getDocs,
-  setDoc, 
-  deleteDoc, 
+  setDoc,
+  updateDoc,
+  deleteDoc,
   writeBatch,
   onSnapshot,
   query,
@@ -25,16 +27,26 @@ import {
   handleFirestoreError,
   OperationType
 } from '../lib/firebase';
-import { 
+import {
   SystemRole,
   AppUser,
-  Member, 
-  AttendanceRecord, 
-  AttendanceStatus, 
+  Member,
+  MemberRole,
+  AvatarTheme,
+  AttendanceRecord,
+  AttendanceStatus,
   AttendanceStats,
   AppSettings
 } from '../types/attendance';
 import { calculateNetWorkHours } from '../utils/workHours';
+
+export interface ProfileStatusUpdatePayload {
+  name: string;
+  avatarUrl: string;
+  avatarTheme: AvatarTheme;
+  customStatusEmoji: string;
+  customStatusText: string;
+}
 
 interface AttendanceContextType {
   // Auth & RBAC
@@ -43,9 +55,15 @@ interface AttendanceContextType {
   roleLoading: boolean;
   systemRole: SystemRole;
   currentMember: Member | null;
+  ownAppUser: AppUser | null;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<boolean>;
-  signUpWithEmail: (payload: { name: string; track: string; email: string; password: string }) => Promise<boolean>;
+  signUpWithEmail: (payload: {
+    name: string;
+    track: string;
+    email: string;
+    password: string;
+  }) => Promise<boolean>;
   resetPassword: (email: string) => Promise<boolean>;
   logout: () => Promise<void>;
 
@@ -63,20 +81,31 @@ interface AttendanceContextType {
   isFirebaseConnected: boolean;
   firebaseError: string | null;
 
-  // Attendance Actions (Admin & Partner)
+  // Attendance Actions (Admin only)
   markAttendance: (memberId: string, status: AttendanceStatus, notes?: string) => Promise<void>;
-  markAttendanceForDate: (memberId: string, date: string, status: AttendanceStatus, notes?: string) => Promise<void>;
+  markAttendanceForDate: (
+    memberId: string,
+    date: string,
+    status: AttendanceStatus,
+    notes?: string
+  ) => Promise<void>;
   updateRemarks: (memberId: string, notes: string) => Promise<void>;
   bulkMarkAttendance: (memberIds: string[], status: AttendanceStatus) => Promise<void>;
-  bulkMarkAttendanceForDate: (memberIds: string[], date: string, status: AttendanceStatus, notes?: string) => Promise<void>;
+  bulkMarkAttendanceForDate: (
+    memberIds: string[],
+    date: string,
+    status: AttendanceStatus,
+    notes?: string
+  ) => Promise<void>;
 
-  // Member Shift & Self Check-In Actions (Partner & Trainee)
+  // Member Shift, Self Check-In & Profile Customization Actions (Partner & Trainee)
   selfCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
   memberCheckIn: () => Promise<{ status: AttendanceStatus; time: string } | null>;
   memberStartLunch: () => Promise<boolean>;
   memberEndLunch: () => Promise<boolean>;
   memberCheckOut: () => Promise<boolean>;
   memberSubmitLeave: (reason: string, targetDate?: string) => Promise<boolean>;
+  updateOwnProfileAndStatus: (payload: ProfileStatusUpdatePayload) => Promise<boolean>;
 
   // Member CRUD (Admin only)
   addMember: (member: Omit<Member, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -117,16 +146,73 @@ const DEFAULT_SETTINGS: AppSettings = {
   lockPastDates: false
 };
 
+function normalizeAvatarTheme(raw?: unknown): AvatarTheme {
+  if (raw === 'charcoal' || raw === 'tint' || raw === 'slate' || raw === 'crimson') {
+    return raw;
+  }
+  return 'crimson';
+}
+
+function normalizeMemberRole(raw?: unknown): MemberRole {
+  return String(raw || '').trim().toLowerCase() === 'partner' ? 'Partner' : 'Trainee';
+}
+
+function normalizeAppUserRole(raw?: unknown): 'admin' | 'partner' {
+  return String(raw || '').trim().toLowerCase() === 'admin' ? 'admin' : 'partner';
+}
+
+function parseAppUserDoc(id: string, d: Record<string, any>): AppUser {
+  return {
+    id,
+    email: String(d.email || id).trim().toLowerCase(),
+    name: d.name || '',
+    role: normalizeAppUserRole(d.role),
+    avatarUrl: d.avatarUrl || '',
+    avatarTheme: normalizeAvatarTheme(d.avatarTheme),
+    customStatusEmoji: d.customStatusEmoji || '',
+    customStatusText: d.customStatusText || '',
+    customStatusUpdatedAt: d.customStatusUpdatedAt || '',
+    grantedBy: d.grantedBy || '',
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt
+  };
+}
+
+function parseMemberDoc(id: string, d: Record<string, any>): Member {
+  const normalizedStatus =
+    String(d.status || '').trim().toLowerCase() === 'archived' ? 'Archived' : 'Active';
+  return {
+    id,
+    name: d.name || 'Unnamed',
+    role: normalizeMemberRole(d.role),
+    email: String(d.email || '').trim().toLowerCase(),
+    track: d.track || 'General',
+    status: normalizedStatus,
+    avatarUrl: d.avatarUrl || '',
+    avatarTheme: normalizeAvatarTheme(d.avatarTheme),
+    customStatusEmoji: d.customStatusEmoji || '',
+    customStatusText: d.customStatusText || '',
+    customStatusUpdatedAt: d.customStatusUpdatedAt || '',
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt
+  };
+}
+
 export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [bootstrapChecked, setBootstrapChecked] = useState(false);
 
-  const [appUsers, setAppUsers] = useState<AppUser[]>([]);
-  const [usersLoaded, setUsersLoaded] = useState(false);
+  // Self-scoped role state (read for every signed-in user without global collection scans)
+  const [ownAppUser, setOwnAppUser] = useState<AppUser | null>(null);
+  const [ownUserLoaded, setOwnUserLoaded] = useState(false);
 
-  const [members, setMembers] = useState<Member[]>([]);
-  const [membersLoaded, setMembersLoaded] = useState(false);
+  const [ownMember, setOwnMember] = useState<Member | null>(null);
+  const [ownMemberLoaded, setOwnMemberLoaded] = useState(false);
+
+  // Admin-only full collection state
+  const [adminAppUsers, setAdminAppUsers] = useState<AppUser[]>([]);
+  const [adminMembers, setAdminMembers] = useState<Member[]>([]);
 
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -137,11 +223,45 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
   const [enrollingAccount, setEnrollingAccount] = useState(false);
 
-  // 1. Process redirect result (if returning from fallback redirect) + Auth state listener + First-User Admin Bootstrap
+  const formatAuthError = (err: any): string => {
+    const code = err?.code || '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    if (code === 'auth/unauthorized-domain') {
+      return `Domain "${host}" is not authorized for Google Sign-In in Firebase Authentication. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Google sign-in was cancelled.';
+    }
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return 'Invalid email address or password.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'An account with this email already exists. Try signing in instead.';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Password must be at least 6 characters.';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Please enter a valid email address.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'Email/Password sign-in must be enabled in Firebase Authentication settings.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many attempts. Please wait a moment and try again.';
+    }
+    return err?.message || 'Authentication failed. Please try again.';
+  };
+
+  // 1. Auth state listener + safe First-User Admin Bootstrap
   useEffect(() => {
     getRedirectResult(auth).catch((err: any) => {
-      console.error('Google Redirect Sign-In Error:', err);
-      setFirebaseError(err?.message || 'Google sign-in redirect failed.');
+      console.warn('Google Redirect Sign-In Note:', err?.code || err?.message);
+      setFirebaseError(formatAuthError(err));
     });
 
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -150,11 +270,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (!currentUser || !currentUser.email) {
         setBootstrapChecked(true);
-        setAppUsers([]);
-        setMembers([]);
+        setOwnAppUser(null);
+        setOwnMember(null);
+        setOwnUserLoaded(false);
+        setOwnMemberLoaded(false);
+        setAdminAppUsers([]);
+        setAdminMembers([]);
         setRecords([]);
-        setUsersLoaded(false);
-        setMembersLoaded(false);
         return;
       }
 
@@ -162,64 +284,35 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const emailLower = currentUser.email.trim().toLowerCase();
 
       try {
-        // Check if any admin exists in 'users' collection
-        const usersSnap = await getDocs(collection(db, 'users'));
-        let hasAdmin = false;
-        usersSnap.forEach((d) => {
-          if (d.data().role === 'admin') {
-            hasAdmin = true;
-          }
-        });
-
-        if (!hasAdmin) {
-          // First-User Admin Bootstrap
-          const batch = writeBatch(db);
-          const now = new Date().toISOString();
-          batch.set(doc(db, 'users', emailLower), {
-            email: emailLower,
-            name: currentUser.displayName || emailLower.split('@')[0],
-            role: 'admin',
-            avatarUrl: currentUser.photoURL || '',
-            grantedBy: 'bootstrap',
-            createdAt: now,
-            updatedAt: now
-          });
-          batch.set(doc(db, 'settings', 'bootstrap'), {
-            adminEmail: emailLower,
-            bootstrappedAt: now
-          });
-          await batch.commit();
-
-          // Also sync any pre-existing active Partner records from members into users
-          try {
-            const existingMembersSnap = await getDocs(collection(db, 'members'));
-            const partnerBatch = writeBatch(db);
-            let partnerCount = 0;
-            existingMembersSnap.forEach((mDoc) => {
-              const mData = mDoc.data();
-              const mEmail = (mData.email || '').trim().toLowerCase();
-              if (
-                mData.role === 'Partner' &&
-                mData.status !== 'Archived' &&
-                mEmail &&
-                mEmail !== emailLower
-              ) {
-                partnerBatch.set(doc(db, 'users', mEmail), {
-                  email: mEmail,
-                  name: mData.name || mEmail.split('@')[0],
-                  role: 'partner',
-                  grantedBy: 'bootstrap',
-                  createdAt: now,
-                  updatedAt: now
-                });
-                partnerCount++;
-              }
-            });
-            if (partnerCount > 0) {
-              await partnerBatch.commit();
+        // Check bootstrap sentinel doc first so non-admins never run global collection scans
+        const bootstrapSnap = await getDoc(doc(db, 'settings', 'bootstrap'));
+        if (!bootstrapSnap.exists()) {
+          const usersSnap = await getDocs(collection(db, 'users'));
+          let hasAdmin = false;
+          usersSnap.forEach((d) => {
+            if (String(d.data().role || '').trim().toLowerCase() === 'admin') {
+              hasAdmin = true;
             }
-          } catch (syncErr) {
-            console.warn('Initial partner sync note:', syncErr);
+          });
+
+          if (!hasAdmin) {
+            const batch = writeBatch(db);
+            const now = new Date().toISOString();
+            batch.set(doc(db, 'users', emailLower), {
+              email: emailLower,
+              name: currentUser.displayName || emailLower.split('@')[0],
+              role: 'admin',
+              avatarUrl: currentUser.photoURL || '',
+              avatarTheme: 'crimson',
+              grantedBy: 'bootstrap',
+              createdAt: now,
+              updatedAt: now
+            });
+            batch.set(doc(db, 'settings', 'bootstrap'), {
+              adminEmail: emailLower,
+              bootstrappedAt: now
+            });
+            await batch.commit();
           }
         }
       } catch (err: any) {
@@ -232,75 +325,50 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => unsubscribe();
   }, []);
 
-  // 2. Real-time listeners for 'users', 'members', and 'settings' once authenticated
+  const userEmailLower = user?.email?.trim().toLowerCase() || '';
+
+  // 2. Scoped personal listeners for the signed-in user + shared app_config settings
   useEffect(() => {
-    if (!user) return;
+    if (!user || !userEmailLower) return;
 
     setFirebaseError(null);
+    setOwnUserLoaded(false);
+    setOwnMemberLoaded(false);
 
-    const unsubUsers = onSnapshot(
-      collection(db, 'users'),
-      (snapshot) => {
-        const list: AppUser[] = [];
-        snapshot.forEach((docSnap) => {
-          const d = docSnap.data();
-          list.push({
-            id: docSnap.id,
-            email: (d.email || docSnap.id).toLowerCase(),
-            name: d.name || '',
-            role: d.role === 'admin' ? 'admin' : 'partner',
-            avatarUrl: d.avatarUrl || undefined,
-            grantedBy: d.grantedBy || '',
-            createdAt: d.createdAt,
-            updatedAt: d.updatedAt
-          });
-        });
-        list.sort((a, b) => {
-          if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
-          return a.email.localeCompare(b.email);
-        });
-        setAppUsers(list);
-        setUsersLoaded(true);
+    const unsubOwnUser = onSnapshot(
+      doc(db, 'users', userEmailLower),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          setOwnAppUser(parseAppUserDoc(docSnap.id, docSnap.data()));
+        } else {
+          setOwnAppUser(null);
+        }
+        setOwnUserLoaded(true);
         setIsFirebaseConnected(true);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, 'users');
-        setFirebaseError(error.message);
-        setUsersLoaded(true);
+        handleFirestoreError(error, OperationType.GET, `users/${userEmailLower}`);
+        setOwnUserLoaded(true);
       }
     );
 
-    const unsubMembers = onSnapshot(
-      collection(db, 'members'),
+    const unsubOwnMember = onSnapshot(
+      query(collection(db, 'members'), where('email', '==', userEmailLower)),
       (snapshot) => {
-        const list: Member[] = [];
+        let matched: Member | null = null;
         snapshot.forEach((docSnap) => {
-          const d = docSnap.data();
-          const normalizedStatus = d.status === 'Archived' ? 'Archived' : 'Active';
-          list.push({
-            id: docSnap.id,
-            name: d.name || 'Unnamed',
-            role: d.role === 'Partner' ? 'Partner' : 'Trainee',
-            email: (d.email || '').trim().toLowerCase(),
-            track: d.track || 'General',
-            status: normalizedStatus,
-            avatarUrl: d.avatarUrl || undefined,
-            createdAt: d.createdAt,
-            updatedAt: d.updatedAt
-          });
+          const parsed = parseMemberDoc(docSnap.id, docSnap.data());
+          if (!matched || parsed.status === 'Active') {
+            matched = parsed;
+          }
         });
-        list.sort((a, b) => {
-          if (a.role !== b.role) return a.role === 'Partner' ? -1 : 1;
-          return a.name.localeCompare(b.name);
-        });
-        setMembers(list);
-        setMembersLoaded(true);
+        setOwnMember(matched);
+        setOwnMemberLoaded(true);
         setIsFirebaseConnected(true);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.GET, 'members');
-        setFirebaseError(error.message);
-        setMembersLoaded(true);
+        handleFirestoreError(error, OperationType.GET, 'members(self)');
+        setOwnMemberLoaded(true);
       }
     );
 
@@ -325,54 +393,113 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
 
     return () => {
-      unsubUsers();
-      unsubMembers();
+      unsubOwnUser();
+      unsubOwnMember();
       unsubSettings();
     };
-  }, [user]);
+  }, [user, userEmailLower]);
 
-  // 3. Automatic Role Detection via Firestore
-  const userEmailLower = user?.email?.trim().toLowerCase() || '';
-
-  const matchedMember = useMemo(() => {
-    if (!userEmailLower) return null;
-    return members.find((m) => m.email.toLowerCase() === userEmailLower && m.status !== 'Archived') || null;
-  }, [members, userEmailLower]);
-
+  // 3. Case-Insensitive Role Normalization (.toLowerCase())
   const systemRole: SystemRole = useMemo(() => {
     if (!user || !userEmailLower) return 'unenrolled';
 
-    // Check privileged users collection first
-    const matchedAppUser = appUsers.find((u) => u.email.toLowerCase() === userEmailLower);
-    if (matchedAppUser?.role === 'admin') return 'admin';
-    if (matchedAppUser?.role === 'partner') return 'partner';
+    const appRole = ownAppUser?.role?.toLowerCase();
+    if (appRole === 'admin') return 'admin';
+    if (appRole === 'partner') return 'partner';
 
-    // Active members without privileged role in 'users' default to trainee self check-in
-    if (matchedMember) {
-      return matchedMember.role === 'Partner' ? 'partner' : 'trainee';
+    if (ownMember && ownMember.status !== 'Archived') {
+      const memRole = ownMember.role?.toLowerCase();
+      if (memRole === 'partner') return 'partner';
+      if (memRole === 'trainee') return 'trainee';
     }
 
     return 'unenrolled';
-  }, [user, userEmailLower, appUsers, matchedMember]);
+  }, [user, userEmailLower, ownAppUser, ownMember]);
+
+  const roleLoading =
+    Boolean(user) &&
+    (!bootstrapChecked || !ownUserLoaded || !ownMemberLoaded || enrollingAccount);
 
   const currentMember: Member | null = useMemo(() => {
-    if (matchedMember) return matchedMember;
+    if (ownMember && ownMember.status !== 'Archived') {
+      return {
+        ...ownMember,
+        name: ownMember.name || ownAppUser?.name || user?.displayName || userEmailLower.split('@')[0],
+        avatarUrl: ownMember.avatarUrl || ownAppUser?.avatarUrl || user?.photoURL || '',
+        avatarTheme: ownMember.avatarTheme || ownAppUser?.avatarTheme || 'crimson',
+        customStatusEmoji: ownMember.customStatusEmoji || ownAppUser?.customStatusEmoji || '',
+        customStatusText: ownMember.customStatusText || ownAppUser?.customStatusText || ''
+      };
+    }
     if (!user || !userEmailLower || systemRole === 'unenrolled') return null;
-    const matchedAppUser = appUsers.find((u) => u.email.toLowerCase() === userEmailLower);
+
     return {
       id: `usr_${user.uid}`,
-      name: matchedAppUser?.name || user.displayName || userEmailLower.split('@')[0],
+      name: ownAppUser?.name || user.displayName || userEmailLower.split('@')[0],
       role: systemRole === 'partner' ? 'Partner' : 'Trainee',
       email: userEmailLower,
       track: systemRole === 'partner' ? 'Leadership' : 'General',
       status: 'Active',
-      avatarUrl: user.photoURL || matchedAppUser?.avatarUrl
+      avatarUrl: ownAppUser?.avatarUrl || user.photoURL || '',
+      avatarTheme: ownAppUser?.avatarTheme || 'crimson',
+      customStatusEmoji: ownAppUser?.customStatusEmoji || '',
+      customStatusText: ownAppUser?.customStatusText || ''
     };
-  }, [matchedMember, user, userEmailLower, systemRole, appUsers]);
+  }, [ownMember, ownAppUser, user, userEmailLower, systemRole]);
 
-  const roleLoading = Boolean(user) && (!bootstrapChecked || !usersLoaded || !membersLoaded || enrollingAccount);
+  // 4A. Admin-ONLY global listeners for 'users' and 'members'
+  useEffect(() => {
+    if (!user || roleLoading || systemRole.toLowerCase() !== 'admin') {
+      setAdminAppUsers([]);
+      setAdminMembers([]);
+      return;
+    }
 
-  // 4. Role-scoped attendance_records listener
+    const unsubAllUsers = onSnapshot(
+      collection(db, 'users'),
+      (snapshot) => {
+        const list: AppUser[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push(parseAppUserDoc(docSnap.id, docSnap.data()));
+        });
+        list.sort((a, b) => {
+          if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+          return a.email.localeCompare(b.email);
+        });
+        setAdminAppUsers(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'users(admin)');
+        setFirebaseError(error.message);
+      }
+    );
+
+    const unsubAllMembers = onSnapshot(
+      collection(db, 'members'),
+      (snapshot) => {
+        const list: Member[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push(parseMemberDoc(docSnap.id, docSnap.data()));
+        });
+        list.sort((a, b) => {
+          if (a.role !== b.role) return a.role === 'Partner' ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+        setAdminMembers(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'members(admin)');
+        setFirebaseError(error.message);
+      }
+    );
+
+    return () => {
+      unsubAllUsers();
+      unsubAllMembers();
+    };
+  }, [user, roleLoading, systemRole]);
+
+  // 4B. Role-scoped attendance_records listener (Admin reads all; Partner/Trainee reads strictly own)
   useEffect(() => {
     if (!user || roleLoading || systemRole === 'unenrolled') {
       setRecords([]);
@@ -380,10 +507,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const recordsRef = collection(db, 'attendance_records');
-    const recordsQuery =
-      systemRole === 'admin'
-        ? recordsRef
-        : query(recordsRef, where('memberEmail', '==', userEmailLower));
+    const isAdminUser = systemRole.toLowerCase() === 'admin';
+    const recordsQuery = isAdminUser
+      ? recordsRef
+      : query(recordsRef, where('memberEmail', '==', userEmailLower));
 
     const unsubRecords = onSnapshot(
       recordsQuery,
@@ -397,7 +524,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             memberId: d.memberId || '',
             memberEmail: (d.memberEmail || '').toLowerCase(),
             memberName: d.memberName || '',
-            role: d.role === 'Partner' ? 'Partner' : 'Trainee',
+            role: normalizeMemberRole(d.role),
             status: d.status,
             checkInTime: d.checkInTime || '',
             checkInAt: d.checkInAt || undefined,
@@ -424,28 +551,16 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => unsubRecords();
   }, [user, roleLoading, systemRole, userEmailLower]);
 
-  const formatAuthError = (err: any): string => {
-    const code = err?.code || '';
-    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'Invalid email address or password.';
-    }
-    if (code === 'auth/email-already-in-use') {
-      return 'An account with this email already exists. Try signing in instead.';
-    }
-    if (code === 'auth/weak-password') {
-      return 'Password must be at least 6 characters.';
-    }
-    if (code === 'auth/invalid-email') {
-      return 'Please enter a valid email address.';
-    }
-    if (code === 'auth/operation-not-allowed') {
-      return 'Email/Password sign-in must be enabled in Firebase Authentication settings.';
-    }
-    if (code === 'auth/too-many-requests') {
-      return 'Too many attempts. Please wait a moment and try again.';
-    }
-    return err?.message || 'Authentication failed. Please try again.';
-  };
+  // Expose scoped arrays for non-admins and full arrays for Admins
+  const appUsers = useMemo(() => {
+    if (systemRole.toLowerCase() === 'admin') return adminAppUsers;
+    return ownAppUser ? [ownAppUser] : [];
+  }, [systemRole, adminAppUsers, ownAppUser]);
+
+  const members = useMemo(() => {
+    if (systemRole.toLowerCase() === 'admin') return adminMembers;
+    return ownMember ? [ownMember] : [];
+  }, [systemRole, adminMembers, ownMember]);
 
   const signInWithGoogle = async () => {
     try {
@@ -457,13 +572,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr: any) {
-          console.error('Google Redirect Fallback Error:', redirectErr);
-          setFirebaseError(redirectErr?.message || 'Google sign-in redirect failed.');
+          console.warn('Google Redirect Fallback Note:', redirectErr?.code || redirectErr?.message);
+          setFirebaseError(formatAuthError(redirectErr));
           return;
         }
       }
-      console.error('Google Sign-In Error:', err);
-      setFirebaseError(err?.message || 'Google sign-in was cancelled.');
+      console.warn('Google Sign-In Note:', err?.code || err?.message);
+      setFirebaseError(formatAuthError(err));
     }
   };
 
@@ -473,7 +588,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       return true;
     } catch (err: any) {
-      console.error('Email Sign-In Error:', err);
+      console.warn('Email Sign-In Note:', err?.code || err?.message);
       setFirebaseError(formatAuthError(err));
       return false;
     }
@@ -497,26 +612,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         await updateProfile(cred.user, { displayName: cleanName });
       }
 
-      // Check if workspace already has an Admin and whether this email is already enrolled
-      const usersSnap = await getDocs(collection(db, 'users'));
-      let hasAdmin = false;
-      let alreadyPrivileged = false;
-      usersSnap.forEach((d) => {
-        const data = d.data();
-        if (data.role === 'admin') hasAdmin = true;
-        if ((data.email || d.id).toLowerCase() === emailLower) alreadyPrivileged = true;
-      });
+      const bootstrapSnap = await getDoc(doc(db, 'settings', 'bootstrap'));
+      const ownUserSnap = await getDoc(doc(db, 'users', emailLower));
 
-      if (hasAdmin && !alreadyPrivileged) {
-        const membersSnap = await getDocs(collection(db, 'members'));
-        let alreadyMember = false;
-        membersSnap.forEach((m) => {
-          if ((m.data().email || '').trim().toLowerCase() === emailLower) {
-            alreadyMember = true;
-          }
-        });
-
-        if (!alreadyMember) {
+      if (bootstrapSnap.exists() && !ownUserSnap.exists()) {
+        const ownMemberSnap = await getDocs(
+          query(collection(db, 'members'), where('email', '==', emailLower))
+        );
+        if (ownMemberSnap.empty) {
           const memberId = `mem_${cred.user.uid}`;
           const now = new Date().toISOString();
           await setDoc(doc(db, 'members', memberId), {
@@ -526,6 +629,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             email: emailLower,
             track: cleanTrack,
             status: 'Active',
+            avatarTheme: 'crimson',
             createdAt: now,
             updatedAt: now
           });
@@ -534,7 +638,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       return true;
     } catch (err: any) {
-      console.error('Sign Up Error:', err);
+      console.warn('Sign Up Note:', err?.code || err?.message);
       setFirebaseError(formatAuthError(err));
       return false;
     } finally {
@@ -548,7 +652,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       await sendPasswordResetEmail(auth, email.trim().toLowerCase());
       return true;
     } catch (err: any) {
-      console.error('Password Reset Error:', err);
+      console.warn('Password Reset Note:', err?.code || err?.message);
       setFirebaseError(formatAuthError(err));
       return false;
     }
@@ -559,7 +663,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setFirebaseError(null);
       await fbSignOut(auth);
     } catch (err: any) {
-      console.error('Sign Out Error:', err);
+      console.warn('Sign Out Note:', err);
     }
   };
 
@@ -567,14 +671,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return settings.lockPastDates && selectedDate < todayDate;
   }, [settings.lockPastDates, selectedDate, todayDate]);
 
-  // Mark attendance for a specific YYYY-MM-DD date (Admin & Partner only)
+  // Mark attendance for a specific YYYY-MM-DD date (Admin only)
   const markAttendanceForDate = async (
     memberId: string,
     targetDate: string,
     status: AttendanceStatus,
     notes?: string
   ) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     if (settings.lockPastDates && targetDate < todayDate) {
       setFirebaseError('Past dates are locked by Admin Settings.');
       return;
@@ -618,14 +722,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Mark attendance for selectedDate (Admin & Partner only)
   const markAttendance = async (memberId: string, status: AttendanceStatus, notes?: string) => {
     await markAttendanceForDate(memberId, selectedDate, status, notes);
   };
 
-  // Inline remarks update (Admin & Partner only)
   const updateRemarks = async (memberId: string, notes: string) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     if (isSelectedDateLocked) {
       setFirebaseError('This past date is locked by Admin Settings.');
       return;
@@ -635,7 +737,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!member) return;
 
     const recordId = `rec_${selectedDate}_${memberId}`;
-    const existingRec = records.find((r) => r.id === recordId || (r.date === selectedDate && r.memberId === memberId));
+    const existingRec = records.find(
+      (r) => r.id === recordId || (r.date === selectedDate && r.memberId === memberId)
+    );
     const now = new Date();
     const status: AttendanceStatus = existingRec?.status || 'Present';
     const timeString =
@@ -671,7 +775,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     status: AttendanceStatus,
     notes?: string
   ) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     if (settings.lockPastDates && targetDate < todayDate) {
       setFirebaseError('Past dates are locked by Admin Settings.');
       return;
@@ -730,7 +834,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const memberCheckIn = async () => {
-    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+    const roleLower = systemRole.toLowerCase();
+    if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
       return null;
     }
     const existing = findTodayMemberRecord();
@@ -762,7 +867,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       autoLunchDeducted: false,
       netMinutes: 0,
       netHours: 0,
-      notes: computedStatus === 'Late' ? `Checked in after ${formatTime24To12(settings.lateCutoffTime)} cutoff` : '',
+      notes:
+        computedStatus === 'Late'
+          ? `Checked in after ${formatTime24To12(settings.lateCutoffTime)} cutoff`
+          : '',
       recordedBy: userEmailLower,
       updatedAt: now.toISOString()
     };
@@ -781,7 +889,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const selfCheckIn = memberCheckIn;
 
   const memberStartLunch = async (): Promise<boolean> => {
-    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+    const roleLower = systemRole.toLowerCase();
+    if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
       return false;
     }
     const existing = findTodayMemberRecord();
@@ -809,7 +918,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const memberEndLunch = async (): Promise<boolean> => {
-    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+    const roleLower = systemRole.toLowerCase();
+    if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
       return false;
     }
     const existing = findTodayMemberRecord();
@@ -844,7 +954,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const memberCheckOut = async (): Promise<boolean> => {
-    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+    const roleLower = systemRole.toLowerCase();
+    if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
       return false;
     }
     const existing = findTodayMemberRecord();
@@ -886,7 +997,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const memberSubmitLeave = async (reason: string, targetDate?: string): Promise<boolean> => {
-    if ((systemRole !== 'trainee' && systemRole !== 'partner') || !currentMember || !userEmailLower) {
+    const roleLower = systemRole.toLowerCase();
+    if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
       return false;
     }
     const dateStr = targetDate || todayDate;
@@ -934,12 +1046,50 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  // Profile & Live Custom Status Sync (Partner & Trainee)
+  const updateOwnProfileAndStatus = async (
+    payload: ProfileStatusUpdatePayload
+  ): Promise<boolean> => {
+    if (!user || !userEmailLower) return false;
+
+    const cleanName = payload.name.trim().slice(0, 100);
+    if (!cleanName) return false;
+
+    const now = new Date().toISOString();
+    const updateFields = {
+      name: cleanName,
+      avatarUrl: payload.avatarUrl.trim().slice(0, 500),
+      avatarTheme: payload.avatarTheme,
+      customStatusEmoji: payload.customStatusEmoji.trim().slice(0, 16),
+      customStatusText: payload.customStatusText.trim().slice(0, 32),
+      customStatusUpdatedAt: now,
+      updatedAt: now
+    };
+
+    try {
+      setFirebaseError(null);
+      const writes: Promise<void>[] = [];
+      if (ownMember) {
+        writes.push(updateDoc(doc(db, 'members', ownMember.id), updateFields));
+      }
+      if (ownAppUser) {
+        writes.push(updateDoc(doc(db, 'users', userEmailLower), updateFields));
+      }
+      await Promise.all(writes);
+      return true;
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.UPDATE, 'profile/status');
+      setFirebaseError(err.message);
+      return false;
+    }
+  };
+
   // Helper to sync Partner privilege in 'users' collection when Admin manages a Partner
   const syncPartnerPrivilege = async (email: string, shouldBePartner: boolean, name?: string) => {
     const emailLower = email.trim().toLowerCase();
     if (!emailLower) return;
-    const existingAppUser = appUsers.find((u) => u.email.toLowerCase() === emailLower);
-    if (existingAppUser?.role === 'admin') return; // Never downgrade an admin automatically
+    const existingAppUser = adminAppUsers.find((u) => u.email.toLowerCase() === emailLower);
+    if (existingAppUser?.role?.toLowerCase() === 'admin') return;
 
     const now = new Date().toISOString();
     if (shouldBePartner) {
@@ -955,14 +1105,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         },
         { merge: true }
       );
-    } else if (existingAppUser?.role === 'partner') {
+    } else if (existingAppUser?.role?.toLowerCase() === 'partner') {
       await deleteDoc(doc(db, 'users', emailLower));
     }
   };
 
   // Member CRUD (Admin only)
   const addMember = async (memberData: Omit<Member, 'id' | 'createdAt' | 'updatedAt'>) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     const id = `mem_${Date.now()}`;
     const emailLower = memberData.email.trim().toLowerCase();
     const now = new Date().toISOString();
@@ -970,6 +1120,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newMember: Member = {
       ...memberData,
       email: emailLower,
+      avatarTheme: memberData.avatarTheme || 'crimson',
       id,
       createdAt: now,
       updatedAt: now
@@ -988,7 +1139,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updateMember = async (id: string, updates: Partial<Member>) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     const existingMember = members.find((m) => m.id === id);
     const now = new Date().toISOString();
     const cleanedUpdates = {
@@ -1017,7 +1168,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const deleteMember = async (id: string) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     const existingMember = members.find((m) => m.id === id);
 
     try {
@@ -1034,11 +1185,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Admin Settings: Role Manager & Config
   const grantUserRole = async (email: string, role: 'admin' | 'partner', name?: string) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     const emailLower = email.trim().toLowerCase();
     if (!emailLower) return;
     const now = new Date().toISOString();
-    const existingUser = appUsers.find((u) => u.email.toLowerCase() === emailLower);
+    const existingUser = adminAppUsers.find((u) => u.email.toLowerCase() === emailLower);
 
     try {
       setFirebaseError(null);
@@ -1061,11 +1212,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const revokeUserRole = async (email: string) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     const emailLower = email.trim().toLowerCase();
-    const adminCount = appUsers.filter((u) => u.role === 'admin').length;
-    const target = appUsers.find((u) => u.email.toLowerCase() === emailLower);
-    if (target?.role === 'admin' && adminCount <= 1) {
+    const adminCount = adminAppUsers.filter((u) => u.role?.toLowerCase() === 'admin').length;
+    const target = adminAppUsers.find((u) => u.email.toLowerCase() === emailLower);
+    if (target?.role?.toLowerCase() === 'admin' && adminCount <= 1) {
       setFirebaseError('Cannot revoke the last remaining Admin.');
       return;
     }
@@ -1080,7 +1231,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const updateSettings = async (updates: Partial<AppSettings>) => {
-    if (systemRole !== 'admin') return;
+    if (systemRole.toLowerCase() !== 'admin') return;
     const nextSettings: AppSettings = {
       ...settings,
       ...updates,
@@ -1132,9 +1283,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     const totalTurnout = presentCount + lateCount;
-    const overallAttendanceRate = totalMembers > 0 ? Math.round((totalTurnout / totalMembers) * 100) : 0;
-    const partnerAttendanceRate = totalPartners > 0 ? Math.round((partnerPresent / totalPartners) * 100) : 0;
-    const traineeAttendanceRate = totalTrainees > 0 ? Math.round((traineePresent / totalTrainees) * 100) : 0;
+    const overallAttendanceRate =
+      totalMembers > 0 ? Math.round((totalTurnout / totalMembers) * 100) : 0;
+    const partnerAttendanceRate =
+      totalPartners > 0 ? Math.round((partnerPresent / totalPartners) * 100) : 0;
+    const traineeAttendanceRate =
+      totalTrainees > 0 ? Math.round((traineePresent / totalTrainees) * 100) : 0;
 
     return {
       totalMembers,
@@ -1160,6 +1314,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         roleLoading,
         systemRole,
         currentMember,
+        ownAppUser,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
@@ -1188,6 +1343,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         memberEndLunch,
         memberCheckOut,
         memberSubmitLeave,
+        updateOwnProfileAndStatus,
         addMember,
         updateMember,
         deleteMember,

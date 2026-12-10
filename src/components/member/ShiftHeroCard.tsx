@@ -3,8 +3,7 @@ import { Clock, Play, Utensils } from 'lucide-react';
 import { AttendanceRecord } from '../../types/attendance';
 import {
   calculateNetWorkHours,
-  formatMinutesAsClockDuration,
-  formatMinutesAsHoursMinutes
+  formatMinutesAsClockDuration
 } from '../../utils/workHours';
 import { GoalProgressRing } from './GoalProgressRing';
 
@@ -86,9 +85,10 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
 
     if (!todayRecord?.checkInAt || isExcused) {
       return {
-        workedDisplay: '00:00',
-        workedRange: '09:00 - 00:00',
+        workedDisplay: '00:00h',
+        workedRange: '00:00 - 08:00h',
         checkInDisplay: todayRecord?.checkInTime || '00:00 PM',
+        checkOutDisplay: '',
         hasCheckInValue: Boolean(todayRecord?.checkInTime),
         lunchDisplay: formatMinutesAsClockDuration(storedLunch),
         progressPct: 0,
@@ -110,9 +110,10 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
       const pct = Math.min(100, Math.round((netMins / 480) * 100));
 
       return {
-        workedDisplay: formatMinutesAsHoursMinutes(netMins),
-        workedRange: `${todayRecord.checkInTime || ''} - ${todayRecord.checkOutTime || ''}`,
+        workedDisplay: formatMinutesAsClockDuration(netMins),
+        workedRange: '00:00 - 08:00h',
         checkInDisplay: todayRecord.checkInTime || '—',
+        checkOutDisplay: todayRecord.checkOutTime || '',
         hasCheckInValue: true,
         lunchDisplay: formatMinutesAsClockDuration(
           todayRecord.autoLunchDeducted ? Math.max(storedLunch, 60) : storedLunch
@@ -133,9 +134,10 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
     );
 
     return {
-      workedDisplay: liveNet.formattedNet,
-      workedRange: `${todayRecord.checkInTime || ''} - Now`,
+      workedDisplay: formatMinutesAsClockDuration(liveNet.netMinutes),
+      workedRange: '00:00 - 08:00h',
       checkInDisplay: todayRecord.checkInTime || '—',
+      checkOutDisplay: '',
       hasCheckInValue: true,
       lunchDisplay: formatMinutesAsClockDuration(totalLunchMinutes),
       progressPct: liveNet.progressPct,
@@ -241,11 +243,15 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
               {metrics.checkInDisplay}
             </span>
           </div>
-          {todayRecord?.status === 'Late' && (
+          {metrics.checkOutDisplay ? (
+            <div className="mt-0.5 text-[11px] text-white/80 font-medium tabular-nums">
+              Out: {metrics.checkOutDisplay}
+            </div>
+          ) : todayRecord?.status === 'Late' ? (
             <div className="mt-0.5 text-[11px] text-amber-200 font-medium">
               Late arrival
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Column 3: Lunch Break + Inline Toggle */}
@@ -282,12 +288,13 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
         </div>
       </div>
 
-      {/* Bottom Emergency Leave Translucent Pill CTA */}
+      {/* Bottom Emergency Leave Translucent Dark-Crimson Pill CTA */}
       <button
         type="button"
         disabled={hasCheckedOut || isExcused || busy}
         onClick={onOpenEmergencyLeave}
-        className="mt-6 w-full h-12 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white text-[14px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default"
+        className="mt-6 w-full h-12 rounded-full border border-white/15 text-white text-[14px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default hover:brightness-110"
+        style={{ backgroundColor: 'rgba(0, 0, 0, 0.22)' }}
       >
         <span>
           {isExcused

@@ -9,10 +9,10 @@ interface EmergencyLeaveModalProps {
 }
 
 const PRESET_REASONS = [
-  'Medical / Health Issue',
+  'Health Problem',
   'Family Emergency',
-  'Power / Internet Outage',
-  'Urgent Personal Matter'
+  'Personal',
+  'Power / Internet Outage'
 ];
 
 export const EmergencyLeaveModal: React.FC<EmergencyLeaveModalProps> = ({

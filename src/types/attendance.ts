@@ -6,12 +6,18 @@ export type MemberStatus = 'Active' | 'Archived';
 
 export type AttendanceStatus = 'Present' | 'Late' | 'Absent' | 'Excused';
 
+export type AvatarTheme = 'crimson' | 'charcoal' | 'tint' | 'slate';
+
 export interface AppUser {
   id: string;
   email: string;
   name?: string;
   role: 'admin' | 'partner';
   avatarUrl?: string;
+  avatarTheme?: AvatarTheme;
+  customStatusEmoji?: string;
+  customStatusText?: string;
+  customStatusUpdatedAt?: string;
   grantedBy?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -25,6 +31,10 @@ export interface Member {
   track: string;
   status: MemberStatus;
   avatarUrl?: string;
+  avatarTheme?: AvatarTheme;
+  customStatusEmoji?: string;
+  customStatusText?: string;
+  customStatusUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

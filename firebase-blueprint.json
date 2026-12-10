@@ -22,7 +22,24 @@
         },
         "avatarUrl": {
           "type": "string",
-          "description": "Google profile photo URL"
+          "description": "Google profile or custom photo URL"
+        },
+        "avatarTheme": {
+          "type": "string",
+          "enum": ["crimson", "charcoal", "tint", "slate"],
+          "maxLength": 20
+        },
+        "customStatusEmoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "customStatusText": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "customStatusUpdatedAt": {
+          "type": "string",
+          "maxLength": 40
         },
         "grantedBy": {
           "type": "string",
@@ -70,6 +87,23 @@
         },
         "avatarUrl": {
           "type": "string"
+        },
+        "avatarTheme": {
+          "type": "string",
+          "enum": ["crimson", "charcoal", "tint", "slate"],
+          "maxLength": 20
+        },
+        "customStatusEmoji": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "customStatusText": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "customStatusUpdatedAt": {
+          "type": "string",
+          "maxLength": 40
         },
         "createdAt": {
           "type": "string"

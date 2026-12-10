@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAttendance } from '../context/AttendanceContext';
 import { AttendanceRecord, AttendanceStatus, MemberRole } from '../types/attendance';
 import { formatMinutesAsHoursMinutes } from '../utils/workHours';
+import { MemberAvatar } from './member/MemberAvatar';
 import {
   Calendar,
   ChevronLeft,
@@ -604,7 +605,7 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                       className="group hover:bg-[#FAFAFA] transition-colors"
                     >
                       {/* Sticky Member Profile Cell */}
-                      <td className="w-[230px] min-w-[230px] sticky left-0 z-10 bg-white group-hover:bg-[#FAFAFA] py-2.5 px-4 border-r border-[#EFEFEF] transition-colors">
+                      <td className="w-[240px] min-w-[240px] sticky left-0 z-10 bg-white group-hover:bg-[#FAFAFA] py-2.5 px-4 border-r border-[#EFEFEF] transition-colors">
                         <div className="flex items-center gap-2.5">
                           <input
                             type="checkbox"
@@ -614,25 +615,35 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                             className="w-4 h-4 rounded border-[#D1D5DB] accent-[#CC0000] cursor-pointer shrink-0"
                           />
 
-                          {member.avatarUrl ? (
-                            <img
-                              src={member.avatarUrl}
-                              alt={member.name}
-                              className="w-8 h-8 rounded-full border border-[#EFEFEF] object-cover shrink-0"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-[#F8F9FA] border border-[#EFEFEF] text-[#111827] flex items-center justify-center text-[11px] font-bold shrink-0">
-                              {member.name.charAt(0).toUpperCase()}
-                            </div>
-                          )}
+                          <MemberAvatar
+                            name={member.name}
+                            avatarUrl={member.avatarUrl}
+                            avatarTheme={member.avatarTheme}
+                            sizeClass="w-8 h-8"
+                            textSizeClass="text-[11px]"
+                          />
 
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="text-[13px] font-medium text-[#111827] truncate leading-tight">
                               {member.name}
                             </div>
-                            <div className="text-[11px] text-[#6B7280] truncate leading-tight mt-0.5">
-                              {member.role}
+                            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                              <span className="text-[11px] text-[#6B7280] leading-tight shrink-0">
+                                {member.role}
+                              </span>
+                              {(member.customStatusEmoji || member.customStatusText) && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                  title={`${member.customStatusEmoji || ''} ${member.customStatusText || ''}`.trim()}
+                                >
+                                  {member.customStatusEmoji && (
+                                    <span className="shrink-0">{member.customStatusEmoji}</span>
+                                  )}
+                                  {member.customStatusText && (
+                                    <span className="truncate">{member.customStatusText}</span>
+                                  )}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
