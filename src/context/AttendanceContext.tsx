@@ -4,6 +4,8 @@ import {
   db, 
   googleProvider, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -129,8 +131,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
   const [enrollingAccount, setEnrollingAccount] = useState(false);
 
-  // 1. Auth state listener + First-User Admin Bootstrap
+  // 1. Process redirect result (if returning from fallback redirect) + Auth state listener + First-User Admin Bootstrap
   useEffect(() => {
+    getRedirectResult(auth).catch((err: any) => {
+      console.error('Google Redirect Sign-In Error:', err);
+      setFirebaseError(err?.message || 'Google sign-in redirect failed.');
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
@@ -416,8 +423,18 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setFirebaseError(null);
       await signInWithPopup(auth, googleProvider);
     } catch (err: any) {
+      if (err?.code === 'auth/popup-blocked') {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr: any) {
+          console.error('Google Redirect Fallback Error:', redirectErr);
+          setFirebaseError(redirectErr?.message || 'Google sign-in redirect failed.');
+          return;
+        }
+      }
       console.error('Google Sign-In Error:', err);
-      setFirebaseError(err.message || 'Google sign-in was cancelled.');
+      setFirebaseError(err?.message || 'Google sign-in was cancelled.');
     }
   };
 
