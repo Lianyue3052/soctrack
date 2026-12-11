@@ -76,8 +76,10 @@ service cloud.firestore {
              (!('netHours' in data) || (data.netHours is number && data.netHours >= 0 && data.netHours <= 8)) &&
              (!('lunchHours' in data) || (data.lunchHours is number && data.lunchHours >= 0 && data.lunchHours <= 8)) &&
              (!('lunchMinutes' in data) || (data.lunchMinutes is number && data.lunchMinutes >= 0 && data.lunchMinutes <= 480)) &&
-             (!('checkInTime' in data) || (data.checkInTime is string && data.checkInTime.size() <= 30)) &&
-             (!('checkOutTime' in data) || (data.checkOutTime is string && data.checkOutTime.size() <= 30));
+             (!('checkInTime' in data) || data.checkInTime == null || (data.checkInTime is string && data.checkInTime.size() <= 30)) &&
+             (!('checkOutTime' in data) || data.checkOutTime == null || (data.checkOutTime is string && data.checkOutTime.size() <= 30)) &&
+             (!('checkInTimestamp' in data) || data.checkInTimestamp == null || (data.checkInTimestamp is number && data.checkInTimestamp >= 0)) &&
+             (!('checkOutTimestamp' in data) || data.checkOutTimestamp == null || (data.checkOutTimestamp is number && data.checkOutTimestamp >= 0));
     }
 
     // Connection test document
@@ -154,8 +156,8 @@ service cloud.firestore {
            (incoming().status in ['Present', 'Late', 'Excused'] &&
             (!('netHours' in incoming()) || (incoming().netHours >= 0 && incoming().netHours <= 8))) ||
            (incoming().status == 'Absent' &&
-            incoming().get('checkInTime', '') == '' &&
-            incoming().get('checkOutTime', '') == '' &&
+            (incoming().get('checkInTime', '') == '' || incoming().get('checkInTime', null) == null) &&
+            (incoming().get('checkOutTime', '') == '' || incoming().get('checkOutTime', null) == null) &&
             incoming().get('netHours', 0) == 0 &&
             incoming().get('totalHours', 0) == 0)
          ))

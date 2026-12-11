@@ -54,10 +54,12 @@ export interface AttendanceRecord {
   memberName: string;
   role: MemberRole;
   status: AttendanceStatus;
-  checkInTime: string;
-  checkInAt?: string; // ISO timestamp
-  checkOutTime?: string;
-  checkOutAt?: string; // ISO timestamp
+  checkInTime: string | null;
+  checkInAt?: string | null; // ISO timestamp
+  checkInTimestamp?: number | null; // Unix epoch ms
+  checkOutTime?: string | null;
+  checkOutAt?: string | null; // ISO timestamp
+  checkOutTimestamp?: number | null; // Unix epoch ms
   lunchStartAt?: string; // ISO timestamp when currently on lunch
   lunchHours?: number; // Total recorded lunch hours (e.g. 1.0, 0.5)
   lunchMinutes?: number; // Legacy recorded lunch minutes (converted via /60 if lunchHours undefined)

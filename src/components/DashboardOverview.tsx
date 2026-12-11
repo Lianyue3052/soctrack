@@ -147,10 +147,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   } else if (typeof rec.netHours === 'number' && rec.checkOutTime) {
                     displayTotalHrs = Math.min(8.0, Math.max(0, rec.netHours));
                     hasTotalHrs = true;
-                  } else if (rec.checkInAt && !rec.checkOutTime && (rec.status === 'Present' || rec.status === 'Late')) {
-                    const liveNet = calculateNetWorkHours(rec.checkInAt, nowMs, liveLunchHrs, {
-                      applyAutoLunch: false
-                    });
+                  } else if ((rec.checkInTimestamp || rec.checkInAt) && !rec.checkOutTime && (rec.status === 'Present' || rec.status === 'Late')) {
+                    const liveNet = calculateNetWorkHours(rec.checkInTimestamp ?? rec.checkInAt, nowMs);
                     displayTotalHrs = liveNet.netHours;
                     hasTotalHrs = true;
                   } else if (typeof rec.netMinutes === 'number' && rec.checkOutTime) {
@@ -161,9 +159,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   const shiftRangeLabel = rec.checkInTime
                     ? rec.checkOutTime
                       ? `${rec.checkInTime} – ${rec.checkOutTime}`
-                      : rec.lunchStartAt
-                      ? `In ${rec.checkInTime} · On Lunch`
-                      : `In ${rec.checkInTime} · Active`
+                      : `In ${rec.checkInTime} · Working`
                     : '—';
 
                   return (
@@ -186,10 +182,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                             {shiftRangeLabel}
                           </div>
                           <div className="text-[11px] text-[#6B7280] flex items-center justify-end gap-2 mt-0.5">
-                            <span>Lunch: {formatLunchHoursLabel(liveLunchHrs)}</span>
+                            {liveLunchHrs > 0 && (
+                              <span>Lunch: {formatLunchHoursLabel(liveLunchHrs)}</span>
+                            )}
                             {hasTotalHrs && (
                               <span className="font-semibold text-[#111827]">
-                                · {formatTotalHoursLabel(displayTotalHrs)}
+                                {formatTotalHoursLabel(displayTotalHrs)}
                               </span>
                             )}
                           </div>

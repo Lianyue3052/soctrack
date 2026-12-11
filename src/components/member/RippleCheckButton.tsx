@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
 
-export type ShiftButtonPhase = 'before' | 'working' | 'on_lunch' | 'completed' | 'excused';
+export type ShiftButtonPhase = 'before' | 'working' | 'completed' | 'excused';
 
 interface RippleItem {
   id: number;
@@ -11,7 +10,6 @@ interface RippleItem {
 
 interface RippleCheckButtonProps {
   phase: ShiftButtonPhase;
-  completedSubtext?: string;
   busy?: boolean;
   onAction: () => void;
 }
@@ -20,7 +18,6 @@ const RIPPLE_DURATION_MS = 650;
 
 export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
   phase,
-  completedSubtext = '8h 00m Logged',
   busy = false,
   onAction
 }) => {
@@ -31,9 +28,10 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
   const nextRippleId = useRef(1);
   const ripplesRef = useRef<RippleItem[]>([]);
 
-  const isCompleted = phase === 'completed' || phase === 'excused';
-  const isOnLunch = phase === 'on_lunch';
-  const isDisabled = isCompleted || isOnLunch || busy;
+  const isExcused = phase === 'excused';
+  const isWorking = phase === 'working';
+  const isCompleted = phase === 'completed';
+  const isDisabled = isExcused || busy;
 
   // Idle breathing pulse oscillator via React useEffect + requestAnimationFrame
   useEffect(() => {
@@ -42,7 +40,7 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (prefersReducedMotion || isCompleted) {
+    if (prefersReducedMotion || isExcused) {
       setPulsePhase(0);
       return;
     }
@@ -59,7 +57,7 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
 
     rafId = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isCompleted]);
+  }, [isExcused]);
 
   // Transient ripple expansion animation via requestAnimationFrame (650ms)
   useEffect(() => {
@@ -103,10 +101,10 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
   };
 
   // Concentric ring scales & opacities driven by Math.sin oscillator
-  const outerScale = isCompleted ? 1 : 1 + Math.sin(pulsePhase) * 0.038;
-  const outerOpacity = isCompleted ? 0.7 : 0.72 + Math.sin(pulsePhase) * 0.28;
-  const innerScale = isCompleted ? 1 : 1 + Math.sin(pulsePhase - 0.85) * 0.042;
-  const innerOpacity = isCompleted ? 0.75 : 0.76 + Math.sin(pulsePhase - 0.85) * 0.24;
+  const outerScale = isExcused ? 1 : 1 + Math.sin(pulsePhase) * 0.038;
+  const outerOpacity = isExcused ? 0.7 : 0.72 + Math.sin(pulsePhase) * 0.28;
+  const innerScale = isExcused ? 1 : 1 + Math.sin(pulsePhase - 0.85) * 0.042;
+  const innerOpacity = isExcused ? 0.75 : 0.76 + Math.sin(pulsePhase - 0.85) * 0.24;
 
   // Interactive spring scale
   const buttonScale = isDisabled
@@ -117,48 +115,54 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
     ? 1.04
     : 1;
 
-  // Colors per state
-  const outerRingColor = isCompleted
-    ? 'rgba(16, 185, 129, 0.09)'
-    : phase === 'working' || phase === 'on_lunch'
+  // Colors per state (State 1 & State 3 use crimson; State 2 uses deep charcoal #111827)
+  const outerRingColor = isExcused
+    ? 'rgba(107, 114, 128, 0.1)'
+    : isWorking
     ? 'rgba(17, 24, 39, 0.06)'
     : 'rgba(204, 0, 0, 0.08)';
 
-  const innerRingColor = isCompleted
-    ? 'rgba(16, 185, 129, 0.16)'
-    : phase === 'working' || phase === 'on_lunch'
+  const innerRingColor = isExcused
+    ? 'rgba(107, 114, 128, 0.16)'
+    : isWorking
     ? 'rgba(17, 24, 39, 0.11)'
     : 'rgba(204, 0, 0, 0.15)';
 
-  const rippleStrokeColor =
-    phase === 'working' ? 'rgba(17, 24, 39, 0.35)' : 'rgba(204, 0, 0, 0.35)';
+  const rippleStrokeColor = isWorking
+    ? 'rgba(17, 24, 39, 0.35)'
+    : 'rgba(204, 0, 0, 0.35)';
 
   let buttonBackground = 'linear-gradient(145deg, #E00000 0%, #CC0000 55%, #A30000 100%)';
-  if (isHovered && phase === 'before' && !isDisabled) {
-    buttonBackground = 'linear-gradient(145deg, #CC0000 0%, #A30000 75%, #8B0000 100%)';
-  } else if (phase === 'working' || phase === 'on_lunch') {
+  if (isExcused) {
+    buttonBackground = 'linear-gradient(145deg, #4B5563 0%, #374151 100%)';
+  } else if (isWorking) {
     buttonBackground = isHovered && !isDisabled
       ? 'linear-gradient(145deg, #1F2937 0%, #111827 100%)'
       : 'linear-gradient(145deg, #18181B 0%, #111827 100%)';
-  } else if (isCompleted) {
-    buttonBackground = 'linear-gradient(145deg, #10B981 0%, #059669 100%)';
+  } else if (isHovered && !isDisabled) {
+    buttonBackground = 'linear-gradient(145deg, #CC0000 0%, #A30000 75%, #8B0000 100%)';
   }
 
-  const label =
-    busy
-      ? 'Saving...'
-      : phase === 'before'
-      ? 'Check In'
-      : phase === 'working' || phase === 'on_lunch'
-      ? 'Check Out'
-      : phase === 'excused'
-      ? 'Excused'
-      : 'Completed';
+  const label = busy
+    ? 'Saving...'
+    : isExcused
+    ? 'Excused'
+    : isWorking
+    ? 'Check Out'
+    : 'Check In';
+
+  const subLabel = busy
+    ? ''
+    : isWorking
+    ? 'Click to clock out'
+    : isCompleted
+    ? 'Resume Shift'
+    : '';
 
   return (
     <div className="flex flex-col items-center justify-center select-none">
       <div className="relative w-[280px] h-[280px] sm:w-[324px] sm:h-[324px] flex items-center justify-center">
-        {/* Outer Concentric Ring (324px desktop, 280px small mobile) */}
+        {/* Outer Concentric Ring */}
         <div
           aria-hidden="true"
           className="absolute inset-0 rounded-full pointer-events-none"
@@ -169,7 +173,7 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
           }}
         />
 
-        {/* Inner Concentric Ring (244px desktop, 212px small mobile) */}
+        {/* Inner Concentric Ring */}
         <div
           aria-hidden="true"
           className="absolute w-[212px] h-[212px] sm:w-[244px] sm:h-[244px] rounded-full pointer-events-none"
@@ -200,7 +204,7 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
           );
         })}
 
-        {/* Primary 164px Circular Action Button */}
+        {/* Primary 164px Circular Action Button (Re-clickable Check In <-> Check Out) */}
         <button
           type="button"
           disabled={isDisabled}
@@ -217,48 +221,29 @@ export const RippleCheckButton: React.FC<RippleCheckButtonProps> = ({
           onPointerCancel={() => setIsPressed(false)}
           className={`relative z-10 w-[164px] h-[164px] rounded-full text-white flex flex-col items-center justify-center gap-1 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#CC0000]/30 ${
             isDisabled ? 'cursor-default' : 'cursor-pointer'
-          } ${isOnLunch ? 'opacity-75' : ''}`}
+          }`}
           style={{
             background: buttonBackground,
             transform: `scale(${buttonScale})`,
             transition: 'transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 180ms ease',
-            boxShadow: isCompleted
-              ? '0 14px 32px rgba(16, 185, 129, 0.28)'
-              : phase === 'working' || phase === 'on_lunch'
+            boxShadow: isExcused
+              ? '0 14px 32px rgba(75, 85, 99, 0.24)'
+              : isWorking
               ? '0 14px 32px rgba(17, 24, 39, 0.24)'
               : '0 14px 32px rgba(204, 0, 0, 0.28)'
           }}
         >
-          {isCompleted && (
-            <span className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center mb-0.5">
-              <Check className="w-3.5 h-3.5 text-white" strokeWidth={2.5} />
-            </span>
-          )}
-
           <span className="text-[19px] font-bold tracking-tight leading-tight">
             {label}
           </span>
 
-          {isCompleted && (
-            <span className="text-[12px] font-medium text-white/90 tabular-nums">
-              {completedSubtext}
-            </span>
-          )}
-
-          {isOnLunch && (
-            <span className="text-[11px] font-medium text-white/80 px-3 text-center leading-tight">
-              End lunch first
+          {subLabel && (
+            <span className="text-[11px] font-medium text-white/85 leading-tight">
+              {subLabel}
             </span>
           )}
         </button>
       </div>
-
-      {/* Helpful status hint below rings for accessibility */}
-      {isOnLunch && (
-        <p className="mt-1 text-[12px] font-medium text-[#CC0000]">
-          End your lunch break before checking out.
-        </p>
-      )}
     </div>
   );
 };

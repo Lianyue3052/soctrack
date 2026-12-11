@@ -112,12 +112,8 @@ export const MemberModal: React.FC<MemberModalProps> = ({
         typeof matchingRecord.lunchHours === 'number' ||
         typeof matchingRecord.lunchMinutes === 'number' ||
         Boolean(matchingRecord.autoLunchDeducted);
-      const storedLunch = hasStoredLunch ? getRecordLunchHours(matchingRecord) : 1.0;
-      const isIncompleteActiveShift =
-        !parsedOut &&
-        storedLunch === 0 &&
-        (matchingRecord.status === 'Present' || matchingRecord.status === 'Late');
-      const effectiveLunch = isIncompleteActiveShift ? 1.0 : storedLunch;
+      const storedLunch = hasStoredLunch ? getRecordLunchHours(matchingRecord) : 0.0;
+      const effectiveLunch = storedLunch;
 
       let hrs = 0;
       if (matchingRecord.status === 'Absent' || matchingRecord.status === 'Excused') {
@@ -125,7 +121,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
           typeof matchingRecord.totalHours === 'number'
             ? Math.min(8.0, Math.max(0, matchingRecord.totalHours))
             : 0;
-      } else if (typeof matchingRecord.totalHours === 'number') {
+      } else if (typeof matchingRecord.totalHours === 'number' && matchingRecord.totalHours > 0) {
         hrs = Math.min(8.0, Math.max(0, matchingRecord.totalHours));
       } else if (typeof matchingRecord.netHours === 'number' && matchingRecord.netHours > 0) {
         hrs = Math.min(8.0, Math.max(0, matchingRecord.netHours));
@@ -146,7 +142,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
       setAttStatus('Present');
       setTimeIn('');
       setTimeOut('');
-      setLunchHoursStr('1.0');
+      setLunchHoursStr('0.0');
       setTotalHoursStr('0.0');
       setAttNotes('');
       setApplyOverride(Boolean(initialSessionDate));

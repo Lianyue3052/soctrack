@@ -172,6 +172,53 @@ const DEFAULT_SETTINGS: AppSettings = {
   payrollPeriod1EndDay: 15
 };
 
+const SHIFT_CACHE_PREFIX = 'soldout_shift_cache_';
+
+function getShiftCacheKey(emailLower: string, dateYMD: string): string {
+  return `${SHIFT_CACHE_PREFIX}${emailLower}_${dateYMD}`;
+}
+
+function readCachedShift(emailLower: string, dateYMD: string): AttendanceRecord | null {
+  if (typeof window === 'undefined' || !emailLower || !dateYMD) return null;
+  try {
+    const raw = window.localStorage.getItem(getShiftCacheKey(emailLower, dateYMD));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.date === dateYMD) {
+      return parsed as AttendanceRecord;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function writeCachedShift(
+  emailLower: string,
+  dateYMD: string,
+  record: AttendanceRecord | null
+): void {
+  if (typeof window === 'undefined' || !emailLower || !dateYMD) return;
+  try {
+    const key = getShiftCacheKey(emailLower, dateYMD);
+    if (!record) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(record));
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function formatClock12(date: Date): string {
+  return date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
 function normalizeAvatarTheme(raw?: unknown): AvatarTheme {
   if (raw === 'charcoal' || raw === 'tint' || raw === 'slate' || raw === 'crimson') {
     return raw;
@@ -270,6 +317,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [adminMembers, setAdminMembers] = useState<Member[]>([]);
 
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [recordsLoaded, setRecordsLoaded] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
   const [todayDate, setTodayDate] = useState<string>(() => getTodayString());
@@ -645,11 +693,20 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     if (!user || roleLoading || systemRole === 'unenrolled') {
       setRecords([]);
+      setRecordsLoaded(false);
       return;
     }
 
-    const recordsRef = collection(db, 'attendance_records');
     const isAdminUser = systemRole.toLowerCase() === 'admin';
+    if (!isAdminUser && userEmailLower) {
+      const cached = readCachedShift(userEmailLower, todayDate);
+      if (cached) {
+        setRecords([cached]);
+      }
+    }
+    setRecordsLoaded(false);
+
+    const recordsRef = collection(db, 'attendance_records');
     const recordsQuery = isAdminUser
       ? recordsRef
       : query(recordsRef, where('memberEmail', '==', userEmailLower));
@@ -660,6 +717,21 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const list: AttendanceRecord[] = [];
         snapshot.forEach((docSnap) => {
           const d = docSnap.data();
+          const parsedCheckInAt = d.checkInAt ?? null;
+          const parsedCheckOutAt = d.checkOutAt ?? null;
+          const parsedCheckInMs =
+            typeof d.checkInTimestamp === 'number' && isFinite(d.checkInTimestamp)
+              ? d.checkInTimestamp
+              : parsedCheckInAt
+              ? Date.parse(parsedCheckInAt) || null
+              : null;
+          const parsedCheckOutMs =
+            typeof d.checkOutTimestamp === 'number' && isFinite(d.checkOutTimestamp)
+              ? d.checkOutTimestamp
+              : parsedCheckOutAt
+              ? Date.parse(parsedCheckOutAt) || null
+              : null;
+
           list.push({
             id: docSnap.id,
             date: d.date || '',
@@ -668,10 +740,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             memberName: d.memberName || '',
             role: normalizeMemberRole(d.role),
             status: d.status,
-            checkInTime: d.checkInTime || '',
-            checkInAt: d.checkInAt || undefined,
-            checkOutTime: d.checkOutTime || undefined,
-            checkOutAt: d.checkOutAt || undefined,
+            checkInTime: d.checkInTime ?? null,
+            checkInAt: parsedCheckInAt,
+            checkInTimestamp: parsedCheckInMs,
+            checkOutTime: d.checkOutTime ?? null,
+            checkOutAt: parsedCheckOutAt,
+            checkOutTimestamp: parsedCheckOutMs,
             lunchStartAt: d.lunchStartAt || undefined,
             lunchHours:
               typeof d.lunchHours === 'number'
@@ -689,16 +763,28 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             updatedAt: d.updatedAt
           });
         });
+
         setRecords(list);
+        setRecordsLoaded(true);
+
+        if (!isAdminUser && userEmailLower) {
+          const todayLive = list.find((r) => r.date === todayDate);
+          if (todayLive && (todayLive.checkInTimestamp || todayLive.checkInTime)) {
+            writeCachedShift(userEmailLower, todayDate, todayLive);
+          } else {
+            writeCachedShift(userEmailLower, todayDate, null);
+          }
+        }
       },
       (error) => {
         handleFirestoreError(error, OperationType.GET, 'attendance_records');
         setFirebaseError(error.message);
+        setRecordsLoaded(true);
       }
     );
 
     return () => unsubRecords();
-  }, [user, roleLoading, systemRole, userEmailLower]);
+  }, [user, roleLoading, systemRole, userEmailLower, todayDate]);
 
   // Expose scoped arrays for non-admins and full arrays for Admins
   const appUsers = useMemo(() => {
@@ -1038,6 +1124,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const checkOutTime = cleanOut ? formatTime24To12(cleanOut) : '';
     const checkInAt = cleanIn ? `${payload.date}T${cleanIn}:00` : '';
     const checkOutAt = cleanOut ? `${payload.date}T${cleanOut}:00` : '';
+    const parsedInMs = checkInAt ? Date.parse(checkInAt) : NaN;
+    const parsedOutMs = checkOutAt ? Date.parse(checkOutAt) : NaN;
 
     const record: AttendanceRecord = {
       id: recordId,
@@ -1049,8 +1137,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status: payload.status,
       checkInTime,
       checkInAt,
+      checkInTimestamp: !isNaN(parsedInMs) ? parsedInMs : null,
       checkOutTime,
       checkOutAt,
+      checkOutTimestamp: !isNaN(parsedOutMs) ? parsedOutMs : null,
       lunchStartAt: '',
       lunchHours,
       lunchMinutes,
@@ -1075,10 +1165,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Partner & Trainee Self Shift Lifecycle
   const findTodayMemberRecord = () => {
     if (!currentMember) return undefined;
-    const recordId = `rec_${todayDate}_${currentMember.id}`;
+    const primaryId = `${currentMember.id}_${todayDate}`;
+    const legacyId = `rec_${todayDate}_${currentMember.id}`;
     return records.find(
       (r) =>
-        r.id === recordId ||
+        r.id === primaryId ||
+        r.id === legacyId ||
         (r.date === todayDate &&
           (r.memberId === currentMember.id || r.memberEmail?.toLowerCase() === userEmailLower))
     );
@@ -1090,18 +1182,98 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return null;
     }
     const existing = findTodayMemberRecord();
-    if (existing?.checkInAt || existing?.checkOutAt || existing?.status === 'Excused') {
+    if (existing?.status === 'Excused') {
       return null;
     }
 
-    const now = new Date();
+    const hasExistingCheckIn = Boolean(
+      existing && (existing.checkInTimestamp || existing.checkInAt || existing.checkInTime)
+    );
+    const hasExistingCheckOut = Boolean(
+      existing && (existing.checkOutTimestamp || existing.checkOutAt || existing.checkOutTime)
+    );
+
+    // State 3 -> State 2: Accidental Clock-Out Recovery ("Resume Shift")
+    // Preserve original checkInTime and checkInTimestamp; clear checkOut fields.
+    if (existing && hasExistingCheckIn && hasExistingCheckOut) {
+      const nowIso = new Date().toISOString();
+      const preservedCheckInMs =
+        typeof existing.checkInTimestamp === 'number' && isFinite(existing.checkInTimestamp)
+          ? existing.checkInTimestamp
+          : existing.checkInAt
+          ? Date.parse(existing.checkInAt) || Date.now()
+          : Date.now();
+      const preservedCheckInAt =
+        existing.checkInAt || new Date(preservedCheckInMs).toISOString();
+      const preservedCheckInTime =
+        existing.checkInTime || formatClock12(new Date(preservedCheckInMs));
+
+      const resumedRecord: AttendanceRecord = {
+        ...existing,
+        status: existing.status === 'Absent' ? 'Present' : existing.status,
+        checkInTime: preservedCheckInTime,
+        checkInAt: preservedCheckInAt,
+        checkInTimestamp: preservedCheckInMs,
+        checkOutTime: null,
+        checkOutAt: null,
+        checkOutTimestamp: null,
+        lunchStartAt: '',
+        lunchHours: 0,
+        lunchMinutes: 0,
+        autoLunchDeducted: false,
+        netMinutes: 0,
+        netHours: 0,
+        totalHours: 0,
+        updatedAt: nowIso
+      };
+
+      try {
+        setFirebaseError(null);
+        writeCachedShift(userEmailLower, todayDate, resumedRecord);
+        await setDoc(
+          doc(db, 'attendance_records', existing.id),
+          {
+            status: resumedRecord.status,
+            checkInTime: preservedCheckInTime,
+            checkInAt: preservedCheckInAt,
+            checkInTimestamp: preservedCheckInMs,
+            checkOutTime: null,
+            checkOutAt: null,
+            checkOutTimestamp: null,
+            lunchStartAt: '',
+            lunchHours: 0,
+            lunchMinutes: 0,
+            autoLunchDeducted: false,
+            netMinutes: 0,
+            netHours: 0,
+            totalHours: 0,
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        return { status: resumedRecord.status, time: preservedCheckInTime };
+      } catch (err: any) {
+        handleFirestoreError(err, OperationType.WRITE, `attendance_records/${existing.id}`);
+        setFirebaseError(err.message);
+        return null;
+      }
+    }
+
+    // Already actively working
+    if (hasExistingCheckIn && !hasExistingCheckOut) {
+      return null;
+    }
+
+    // State 1 -> State 2: Initial Check-In
+    const nowMs = Date.now();
+    const now = new Date(nowMs);
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
     const [cutH, cutM] = (settings.lateCutoffTime || '21:00').split(':').map((n) => parseInt(n, 10));
     const cutoffMinutes = (isNaN(cutH) ? 21 : cutH) * 60 + (isNaN(cutM) ? 0 : cutM);
 
     const computedStatus: AttendanceStatus = currentMinutes > cutoffMinutes ? 'Late' : 'Present';
-    const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const recordId = existing?.id || `rec_${todayDate}_${currentMember.id}`;
+    const timeString = formatClock12(now);
+    const recordId = existing?.id || `${currentMember.id}_${todayDate}`;
 
     const record: AttendanceRecord = {
       id: recordId,
@@ -1113,12 +1285,17 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status: computedStatus,
       checkInTime: timeString,
       checkInAt: now.toISOString(),
+      checkInTimestamp: nowMs,
+      checkOutTime: null,
+      checkOutAt: null,
+      checkOutTimestamp: null,
       lunchStartAt: '',
       lunchHours: 0,
       lunchMinutes: 0,
       autoLunchDeducted: false,
       netMinutes: 0,
       netHours: 0,
+      totalHours: 0,
       notes:
         computedStatus === 'Late'
           ? `Checked in after ${formatTime24To12(settings.lateCutoffTime)} cutoff`
@@ -1129,6 +1306,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     try {
       setFirebaseError(null);
+      writeCachedShift(userEmailLower, todayDate, record);
       await setDoc(doc(db, 'attendance_records', recordId), record, { merge: true });
       return { status: computedStatus, time: timeString };
     } catch (err: any) {
@@ -1212,30 +1390,55 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return false;
     }
     const existing = findTodayMemberRecord();
-    if (!existing || !existing.checkInAt || existing.checkOutAt || existing.lunchStartAt) {
+    const hasExistingCheckIn = Boolean(
+      existing && (existing.checkInTimestamp || existing.checkInAt || existing.checkInTime)
+    );
+    const hasExistingCheckOut = Boolean(
+      existing && (existing.checkOutTimestamp || existing.checkOutAt || existing.checkOutTime)
+    );
+    if (!existing || !hasExistingCheckIn || hasExistingCheckOut) {
       return false;
     }
 
-    const now = new Date();
-    const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const netResult = calculateNetWorkHours(
-      existing.checkInAt,
-      now,
-      getRecordLunchHours(existing),
-      { applyAutoLunch: true }
-    );
+    const nowMs = Date.now();
+    const now = new Date(nowMs);
+    const timeString = formatClock12(now);
+    const startMs =
+      typeof existing.checkInTimestamp === 'number' && isFinite(existing.checkInTimestamp)
+        ? existing.checkInTimestamp
+        : existing.checkInAt
+        ? Date.parse(existing.checkInAt) || nowMs
+        : nowMs;
+
+    const netResult = calculateNetWorkHours(startMs, nowMs);
+    const updatedRecord: AttendanceRecord = {
+      ...existing,
+      checkOutTime: timeString,
+      checkOutAt: now.toISOString(),
+      checkOutTimestamp: nowMs,
+      lunchStartAt: '',
+      lunchHours: 0,
+      lunchMinutes: 0,
+      autoLunchDeducted: false,
+      netMinutes: netResult.netMinutes,
+      netHours: netResult.netHours,
+      totalHours: netResult.netHours,
+      updatedAt: now.toISOString()
+    };
 
     try {
       setFirebaseError(null);
+      writeCachedShift(userEmailLower, todayDate, updatedRecord);
       await setDoc(
         doc(db, 'attendance_records', existing.id),
         {
           checkOutTime: timeString,
           checkOutAt: now.toISOString(),
+          checkOutTimestamp: nowMs,
           lunchStartAt: '',
-          lunchHours: netResult.effectiveLunchHours,
-          lunchMinutes: netResult.effectiveLunchMinutes,
-          autoLunchDeducted: netResult.autoLunchDeducted,
+          lunchHours: 0,
+          lunchMinutes: 0,
+          autoLunchDeducted: false,
           netMinutes: netResult.netMinutes,
           netHours: netResult.netHours,
           totalHours: netResult.netHours,
@@ -1262,14 +1465,17 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const now = new Date();
     try {
       setFirebaseError(null);
+      writeCachedShift(userEmailLower, todayDate, null);
       await setDoc(
         doc(db, 'attendance_records', existing.id),
         {
           status: 'Absent',
-          checkInTime: '',
-          checkInAt: '',
-          checkOutTime: '',
-          checkOutAt: '',
+          checkInTime: null,
+          checkInAt: null,
+          checkInTimestamp: null,
+          checkOutTime: null,
+          checkOutAt: null,
+          checkOutTimestamp: null,
           lunchStartAt: '',
           lunchHours: 0,
           lunchMinutes: 0,

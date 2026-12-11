@@ -184,6 +184,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "checkInTimestamp": {
+          "type": "number",
+          "description": "Numeric Unix epoch timestamp in milliseconds for persistent stopwatch"
+        },
         "checkOutTime": {
           "type": "string",
           "maxLength": 30
@@ -191,6 +195,10 @@
         "checkOutAt": {
           "type": "string",
           "maxLength": 40
+        },
+        "checkOutTimestamp": {
+          "type": "number",
+          "description": "Numeric Unix epoch timestamp in milliseconds at clock out"
         },
         "lunchStartAt": {
           "type": "string",

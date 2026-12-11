@@ -84,22 +84,19 @@ export const ReportsView: React.FC = () => {
   }, [members, roleFilter]);
 
   const getRecordTotalHours = (rec: AttendanceRecord): number => {
-    if (typeof rec.totalHours === 'number' && !isNaN(rec.totalHours)) {
+    if (typeof rec.totalHours === 'number' && !isNaN(rec.totalHours) && rec.totalHours > 0) {
       return Math.min(8.0, Math.max(0, rec.totalHours));
     }
-    if (typeof rec.netHours === 'number' && !isNaN(rec.netHours)) {
+    if (typeof rec.netHours === 'number' && !isNaN(rec.netHours) && rec.netHours > 0) {
       return Math.min(8.0, Math.max(0, rec.netHours));
     }
-    if (typeof rec.netMinutes === 'number' && rec.netMinutes >= 0) {
+    if (typeof rec.netMinutes === 'number' && rec.netMinutes > 0) {
       return Math.min(8.0, Math.max(0, Math.round((rec.netMinutes / 60) * 100) / 100));
     }
-    if (rec.checkInAt && rec.checkOutAt) {
-      return Math.min(
-        8.0,
-        calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, getRecordLunchHours(rec), {
-          applyAutoLunch: true
-        }).netHours
-      );
+    const start = rec.checkInTimestamp ?? rec.checkInAt;
+    const end = rec.checkOutTimestamp ?? rec.checkOutAt;
+    if (start && end) {
+      return Math.min(8.0, calculateNetWorkHours(start, end).netHours);
     }
     return 0;
   };

@@ -82,75 +82,57 @@ export function formatLunchHoursLabel(hours: number): string {
 }
 
 /**
- * Computes net credited work hours in hours (`lunchHours`) enforcing:
- * 1. Subtraction of all recorded lunchHours from gross elapsed time (with legacy lunchMinutes fallback).
- * 2. Automatic 1.0 hr lunch deduction if gross > 5.0 hrs with 0 recorded lunch.
- * 3. Strict 0..8.0 hrs (480 mins) cap with zero overtime.
+ * Computes credited work hours strictly from elapsed timestamps:
+ * totalHours = min(8.0, max(0, (checkOutTimestamp - checkInTimestamp) / 3600000))
+ * No hidden lunch deductions; strict 0..8.0 hrs (480 mins) cap with zero overtime.
  */
 export function calculateNetWorkHours(
   checkIn: string | number | Date | null | undefined,
   checkOut: string | number | Date | null | undefined,
-  lunchHours: number = 0,
-  options?: { applyAutoLunch?: boolean; legacyLunchMinutes?: number }
+  _lunchHours: number = 0,
+  _options?: { applyAutoLunch?: boolean; legacyLunchMinutes?: number }
 ): NetWorkResult {
   const startMs = toTimestampMs(checkIn);
   const endMs = toTimestampMs(checkOut);
-
-  const resolvedLunchHours =
-    typeof lunchHours === 'number' && isFinite(lunchHours) && lunchHours > 0
-      ? Math.max(0, lunchHours)
-      : typeof options?.legacyLunchMinutes === 'number' && isFinite(options.legacyLunchMinutes)
-      ? Math.max(0, options.legacyLunchMinutes / 60)
-      : Math.max(0, lunchHours || 0);
-
-  const recordedLunchHours = Math.round(resolvedLunchHours * 100) / 100;
-  const applyAutoLunch = options?.applyAutoLunch !== false;
 
   if (startMs === null || endMs === null || endMs <= startMs) {
     return {
       grossMinutes: 0,
       grossHours: 0,
-      effectiveLunchHours: recordedLunchHours,
-      effectiveLunchMinutes: Math.round(recordedLunchHours * 60),
+      effectiveLunchHours: 0,
+      effectiveLunchMinutes: 0,
       autoLunchDeducted: false,
       netMinutes: 0,
       netHours: 0,
       formattedNet: '0h 00m',
-      formattedLunch: formatLunchDecimalHours(recordedLunchHours),
+      formattedLunch: '0.00 hrs',
       progressPct: 0
     };
   }
 
-  const grossMinutes = Math.floor((endMs - startMs) / 60000);
-  const grossHours = grossMinutes / 60;
-  const shouldAutoDeduct =
-    applyAutoLunch && grossHours > AUTO_LUNCH_THRESHOLD_HOURS && recordedLunchHours === 0;
-  const effectiveLunchHours = shouldAutoDeduct
-    ? AUTO_LUNCH_DEDUCTION_HOURS
-    : recordedLunchHours;
-  const effectiveLunchMinutes = Math.round(effectiveLunchHours * 60);
-
-  const rawNetHours = Math.max(0, grossHours - effectiveLunchHours);
-  const netHours = Math.min(MAX_DAILY_NET_HOURS, Math.round(rawNetHours * 100) / 100);
+  const elapsedMs = Math.max(0, endMs - startMs);
+  const grossMinutes = Math.floor(elapsedMs / 60000);
+  const grossHours = elapsedMs / 3600000;
+  const netHours = Math.min(MAX_DAILY_NET_HOURS, Math.max(0, Math.round(grossHours * 100) / 100));
   const netMinutes = Math.min(
     MAX_DAILY_NET_MINUTES,
     Math.max(0, Math.round(netHours * 60))
   );
   const progressPct = Math.min(
     100,
-    Math.round((netMinutes / MAX_DAILY_NET_MINUTES) * 100)
+    Math.round((netHours / MAX_DAILY_NET_HOURS) * 100)
   );
 
   return {
     grossMinutes,
     grossHours: Math.round(grossHours * 100) / 100,
-    effectiveLunchHours,
-    effectiveLunchMinutes,
-    autoLunchDeducted: shouldAutoDeduct,
+    effectiveLunchHours: 0,
+    effectiveLunchMinutes: 0,
+    autoLunchDeducted: false,
     netMinutes,
     netHours,
     formattedNet: formatMinutesAsHoursMinutes(netMinutes),
-    formattedLunch: formatLunchDecimalHours(effectiveLunchHours),
+    formattedLunch: '0.00 hrs',
     progressPct
   };
 }

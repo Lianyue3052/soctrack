@@ -11,12 +11,8 @@ import {
 import { useAttendance } from '../../context/AttendanceContext';
 import { SoldOutShieldLogo } from '../BrandLogo';
 import {
-  calculateNetWorkHours,
   formatHoursValue,
-  formatLunchHoursLabel,
-  formatMinutesAsHoursMinutes,
-  formatTotalHoursLabel,
-  getRecordLunchHours
+  formatTotalHoursLabel
 } from '../../utils/workHours';
 import { getPayrollCutoffPeriods } from '../../utils/payrollCutoff';
 import {
@@ -28,7 +24,6 @@ import {
 } from '../../utils/timesheetExport';
 import { ShiftHeroCard } from './ShiftHeroCard';
 import { RippleCheckButton, ShiftButtonPhase } from './RippleCheckButton';
-import { EmergencyLeaveModal } from './EmergencyLeaveModal';
 import { ProfileStatusModal } from './ProfileStatusModal';
 import { MemberAvatar, isValidHexColor } from './MemberAvatar';
 
@@ -53,18 +48,14 @@ export const MemberDashboard: React.FC = () => {
     firebaseError,
     logout,
     memberCheckIn,
-    memberStartLunch,
-    memberEndLunch,
     memberCheckOut,
     memberResetShift,
-    memberSubmitLeave,
     updateOwnProfileAndStatus,
     setMemberPresence
   } = useAttendance();
 
   const [viewMode, setViewMode] = useState<MemberViewMode>('stage');
   const [busy, setBusy] = useState(false);
-  const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
 
@@ -114,7 +105,7 @@ export const MemberDashboard: React.FC = () => {
   const presenceFnRef = useRef(setMemberPresence);
   presenceFnRef.current = setMemberPresence;
 
-  // Real-time Online / Offline Presence Tracking (mount + 30s heartbeat + beforeunload)
+  // Real-time Online / Offline Presence Tracking (ONLY updates isOnline on members/users; never clears attendance)
   useEffect(() => {
     if (!currentMember?.id) return;
 
@@ -200,73 +191,40 @@ export const MemberDashboard: React.FC = () => {
     [myRecords, todayDate]
   );
 
-  // Derive RippleCheckButton phase
+  // Derive RippleCheckButton phase (before -> working -> completed [re-clickable Resume Shift])
   const buttonPhase: ShiftButtonPhase = useMemo(() => {
     if (!todayRecord) return 'before';
     if (todayRecord.status === 'Excused') return 'excused';
-    if (todayRecord.checkOutAt || todayRecord.checkOutTime) return 'completed';
-    if (todayRecord.lunchStartAt) return 'on_lunch';
-    if (todayRecord.checkInAt || todayRecord.checkInTime) return 'working';
+    if (todayRecord.status === 'Absent') return 'before';
+    if (todayRecord.checkOutTimestamp || todayRecord.checkOutAt || todayRecord.checkOutTime) {
+      return 'completed';
+    }
+    if (todayRecord.checkInTimestamp || todayRecord.checkInAt || todayRecord.checkInTime) {
+      return 'working';
+    }
     return 'before';
   }, [todayRecord]);
 
   const canResetShift = Boolean(
     todayRecord &&
-      (todayRecord.checkInAt ||
+      (todayRecord.checkInTimestamp ||
+        todayRecord.checkInAt ||
         todayRecord.checkInTime ||
+        todayRecord.checkOutTimestamp ||
         todayRecord.checkOutAt ||
         todayRecord.checkOutTime ||
         todayRecord.status === 'Excused')
   );
 
-  // Formatted completed net hours subtext
-  const completedSubtext = useMemo(() => {
-    if (!todayRecord) return '0h 00m Logged';
-    if (todayRecord.status === 'Excused') return 'Excused Leave';
-    if (typeof todayRecord.netMinutes === 'number') {
-      return `${formatMinutesAsHoursMinutes(todayRecord.netMinutes)} Logged`;
-    }
-    if (todayRecord.checkInAt && todayRecord.checkOutAt) {
-      const res = calculateNetWorkHours(
-        todayRecord.checkInAt,
-        todayRecord.checkOutAt,
-        getRecordLunchHours(todayRecord),
-        { applyAutoLunch: true }
-      );
-      return `${res.formattedNet} Logged`;
-    }
-    return '8h 00m Logged';
-  }, [todayRecord]);
-
   const handlePrimaryAction = async () => {
     if (busy) return;
     setBusy(true);
     try {
-      if (buttonPhase === 'before') {
+      if (buttonPhase === 'before' || buttonPhase === 'completed') {
         await memberCheckIn();
       } else if (buttonPhase === 'working') {
         await memberCheckOut();
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleStartLunch = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await memberStartLunch();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleEndLunch = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await memberEndLunch();
     } finally {
       setBusy(false);
     }
@@ -397,19 +355,12 @@ export const MemberDashboard: React.FC = () => {
       {/* Main Centered Stage */}
       <main className="flex-1 flex flex-col max-w-[1280px] w-full mx-auto px-4 sm:px-8 py-6">
         {viewMode === 'stage' ? (
-          <div className="flex-1 flex flex-col lg:flex-row items-center justify-center gap-10 xl:gap-20 py-4">
-            <ShiftHeroCard
-              todayRecord={todayRecord}
-              busy={busy}
-              onStartLunch={handleStartLunch}
-              onEndLunch={handleEndLunch}
-              onOpenEmergencyLeave={() => setIsLeaveModalOpen(true)}
-            />
+          <div className="flex-1 flex flex-col lg:flex-row items-center justify-center gap-12 xl:gap-24 py-4">
+            <ShiftHeroCard todayRecord={todayRecord} />
 
             <div className="flex flex-col items-center">
               <RippleCheckButton
                 phase={buttonPhase}
-                completedSubtext={completedSubtext}
                 busy={busy}
                 onAction={handlePrimaryAction}
               />
@@ -434,7 +385,7 @@ export const MemberDashboard: React.FC = () => {
               <div>
                 <h1 className="text-[20px] font-bold text-[#111827]">My Shift History</h1>
                 <p className="text-[13px] text-[#6B7280] mt-0.5">
-                  Weekdays only (Mon–Fri) · Lunch breaks in hrs · Strict 8.0 hrs daily cap
+                  Weekdays only (Mon–Fri) · Strict 8.0 hrs daily cap
                 </p>
               </div>
 
@@ -532,9 +483,8 @@ export const MemberDashboard: React.FC = () => {
                     <tr className="bg-[#FAFAFA] border-b border-[#EFEFEF] text-[12px] font-semibold uppercase tracking-wider text-[#6B7280]">
                       <th className="py-3 px-4">Date</th>
                       <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Check In</th>
-                      <th className="py-3 px-4">Check Out</th>
-                      <th className="py-3 px-4">Lunch Break</th>
+                      <th className="py-3 px-4">Time In</th>
+                      <th className="py-3 px-4">Time Out</th>
                       <th className="py-3 px-4 text-right">Total Hrs</th>
                       <th className="py-3 px-4">Remarks</th>
                     </tr>
@@ -542,21 +492,18 @@ export const MemberDashboard: React.FC = () => {
                   <tbody className="divide-y divide-[#EFEFEF] text-[13px]">
                     {filteredWeekdayRecords.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-12 px-4 text-center text-[#6B7280]">
+                        <td colSpan={6} className="py-12 px-4 text-center text-[#6B7280]">
                           No weekday attendance logs recorded in this cutoff range yet.
                         </td>
                       </tr>
                     ) : (
                       filteredWeekdayRecords.map((rec) => {
-                        const lunchHours = getRecordLunchHours(rec);
                         const cappedHours = getCappedRecordHours(rec);
                         const hasHours =
                           rec.status !== 'Absent' &&
                           rec.status !== 'Excused' &&
-                          (typeof rec.totalHours === 'number' ||
-                            typeof rec.netHours === 'number' ||
-                            typeof rec.netMinutes === 'number' ||
-                            Boolean(rec.checkInAt && rec.checkOutAt));
+                          (Boolean(rec.checkOutTime || rec.checkOutTimestamp || rec.checkOutAt) ||
+                            (typeof rec.totalHours === 'number' && rec.totalHours > 0));
                         const computedTotalDisplay = hasHours
                           ? formatTotalHoursLabel(cappedHours)
                           : '—';
@@ -588,14 +535,6 @@ export const MemberDashboard: React.FC = () => {
                             <td className="py-3.5 px-4 text-[#111827] tabular-nums whitespace-nowrap">
                               {rec.checkOutTime || '—'}
                             </td>
-                            <td className="py-3.5 px-4 text-[#6B7280] tabular-nums whitespace-nowrap">
-                              {formatLunchHoursLabel(lunchHours)}
-                              {rec.autoLunchDeducted && (
-                                <span className="ml-1.5 text-[11px] text-[#CC0000] font-medium">
-                                  (Auto 1.0 hr)
-                                </span>
-                              )}
-                            </td>
                             <td className="py-3.5 px-4 text-right font-semibold text-[#111827] tabular-nums whitespace-nowrap">
                               {computedTotalDisplay}
                             </td>
@@ -613,14 +552,6 @@ export const MemberDashboard: React.FC = () => {
           </div>
         )}
       </main>
-
-      {/* Emergency Leave Modal */}
-      <EmergencyLeaveModal
-        isOpen={isLeaveModalOpen}
-        todayDate={todayDate}
-        onClose={() => setIsLeaveModalOpen(false)}
-        onSubmit={memberSubmitLeave}
-      />
 
       {/* Profile & Custom Status Customization Modal */}
       <ProfileStatusModal
@@ -665,8 +596,8 @@ export const MemberDashboard: React.FC = () => {
                   Reset today&apos;s shift timestamps?
                 </h2>
                 <p className="text-[12.5px] text-[#6B7280] mt-1">
-                  This clears today&apos;s Check In, Check Out, Lunch Break, and Total Hours so
-                  you can re-log your shift cleanly.
+                  This clears today&apos;s Time in, Time out, and Worked Hrs so you can re-log
+                  your shift cleanly.
                 </p>
               </div>
             </div>

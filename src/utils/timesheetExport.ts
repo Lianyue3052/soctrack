@@ -88,19 +88,19 @@ export function formatExportTimeHMM(
 
 export function getCappedRecordHours(rec?: AttendanceRecord | null): number {
   if (!rec || rec.status === 'Absent' || rec.status === 'Excused') return 0;
-  if (typeof rec.totalHours === 'number' && isFinite(rec.totalHours)) {
+  if (typeof rec.totalHours === 'number' && isFinite(rec.totalHours) && rec.totalHours > 0) {
     return Math.min(8, Math.max(0, Math.round(rec.totalHours * 100) / 100));
   }
-  if (typeof rec.netHours === 'number' && isFinite(rec.netHours)) {
+  if (typeof rec.netHours === 'number' && isFinite(rec.netHours) && rec.netHours > 0) {
     return Math.min(8, Math.max(0, Math.round(rec.netHours * 100) / 100));
   }
-  if (typeof rec.netMinutes === 'number' && isFinite(rec.netMinutes)) {
+  if (typeof rec.netMinutes === 'number' && isFinite(rec.netMinutes) && rec.netMinutes > 0) {
     return Math.min(8, Math.max(0, Math.round((rec.netMinutes / 60) * 100) / 100));
   }
-  if (rec.checkInAt && rec.checkOutAt) {
-    return calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, getRecordLunchHours(rec), {
-      applyAutoLunch: true
-    }).netHours;
+  const start = rec.checkInTimestamp ?? rec.checkInAt;
+  const end = rec.checkOutTimestamp ?? rec.checkOutAt;
+  if (start && end) {
+    return calculateNetWorkHours(start, end).netHours;
   }
   return 0;
 }
