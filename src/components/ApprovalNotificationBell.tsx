@@ -97,6 +97,9 @@ export const ApprovalNotificationBell: React.FC<ApprovalNotificationBellProps> =
               status: 'Pending',
               avatarUrl: d.avatarUrl || '',
               avatarTheme: normalizeAvatarTheme(d.avatarTheme),
+              avatarColor: /^#[0-9a-fA-F]{6}$/.test(String(d.avatarColor || '').trim())
+                ? String(d.avatarColor).trim().toUpperCase()
+                : '#CC0000',
               createdAt: d.createdAt,
               updatedAt: d.updatedAt
             }
@@ -368,6 +371,7 @@ export const ApprovalNotificationBell: React.FC<ApprovalNotificationBellProps> =
                         name={member.name}
                         avatarUrl={member.avatarUrl}
                         avatarTheme={member.avatarTheme}
+                        avatarColor={member.avatarColor}
                         sizeClass="w-8 h-8"
                         textSizeClass="text-[11px]"
                       />

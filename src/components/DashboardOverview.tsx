@@ -242,6 +242,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                           name={member.name}
                           avatarUrl={member.avatarUrl}
                           avatarTheme={member.avatarTheme}
+                          avatarColor={member.avatarColor}
                           sizeClass="w-8 h-8"
                           textSizeClass="text-[11px]"
                           showLiveDot={online}
@@ -253,7 +254,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                               {member.name}
                             </span>
                             {(member.customStatusEmoji || member.customStatusText) && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[11px] font-medium text-[#111827] whitespace-nowrap">
+                              <span
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#FAFAFA] border text-[11px] font-medium text-[#111827] whitespace-nowrap"
+                                style={{ borderColor: `${member.avatarColor || '#CC0000'}33` }}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: member.avatarColor || '#CC0000' }}
+                                  aria-hidden="true"
+                                />
                                 {member.customStatusEmoji && <span>{member.customStatusEmoji}</span>}
                                 {member.customStatusText && <span>{member.customStatusText}</span>}
                               </span>

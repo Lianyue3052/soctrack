@@ -45,7 +45,8 @@ import { calculateNetWorkHours, getRecordLunchHours } from '../utils/workHours';
 export interface ProfileStatusUpdatePayload {
   name: string;
   avatarUrl: string;
-  avatarTheme: AvatarTheme;
+  avatarTheme?: AvatarTheme;
+  avatarColor: string;
   customStatusEmoji: string;
   customStatusText: string;
 }
@@ -123,6 +124,7 @@ interface AttendanceContextType {
   memberStartLunch: () => Promise<boolean>;
   memberEndLunch: () => Promise<boolean>;
   memberCheckOut: () => Promise<boolean>;
+  memberResetShift: () => Promise<boolean>;
   memberSubmitLeave: (reason: string, targetDate?: string) => Promise<boolean>;
   updateOwnProfileAndStatus: (payload: ProfileStatusUpdatePayload) => Promise<boolean>;
   setMemberPresence: (online: boolean) => Promise<void>;
@@ -177,6 +179,11 @@ function normalizeAvatarTheme(raw?: unknown): AvatarTheme {
   return 'crimson';
 }
 
+function normalizeAvatarColor(raw?: unknown): string {
+  const str = String(raw || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(str) ? str.toUpperCase() : '#CC0000';
+}
+
 function normalizeMemberRole(raw?: unknown): MemberRole {
   return String(raw || '').trim().toLowerCase() === 'partner' ? 'Partner' : 'Trainee';
 }
@@ -204,6 +211,7 @@ function parseAppUserDoc(id: string, d: Record<string, any>): AppUser {
     role: normalizeAppUserRole(d.role),
     avatarUrl: d.avatarUrl || '',
     avatarTheme: normalizeAvatarTheme(d.avatarTheme),
+    avatarColor: normalizeAvatarColor(d.avatarColor),
     customStatusEmoji: d.customStatusEmoji || '',
     customStatusText: d.customStatusText || '',
     customStatusUpdatedAt: d.customStatusUpdatedAt || '',
@@ -234,6 +242,7 @@ function parseMemberDoc(id: string, d: Record<string, any>): Member {
     status: normalizedStatus,
     avatarUrl: d.avatarUrl || '',
     avatarTheme: normalizeAvatarTheme(d.avatarTheme),
+    avatarColor: normalizeAvatarColor(d.avatarColor),
     customStatusEmoji: d.customStatusEmoji || '',
     customStatusText: d.customStatusText || '',
     customStatusUpdatedAt: d.customStatusUpdatedAt || '',
@@ -558,6 +567,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         name: ownMember.name || ownAppUser?.name || user?.displayName || userEmailLower.split('@')[0],
         avatarUrl: ownMember.avatarUrl || ownAppUser?.avatarUrl || user?.photoURL || '',
         avatarTheme: ownMember.avatarTheme || ownAppUser?.avatarTheme || 'crimson',
+        avatarColor: ownMember.avatarColor || ownAppUser?.avatarColor || '#CC0000',
         customStatusEmoji: ownMember.customStatusEmoji || ownAppUser?.customStatusEmoji || '',
         customStatusText: ownMember.customStatusText || ownAppUser?.customStatusText || ''
       };
@@ -573,6 +583,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       status: 'Active',
       avatarUrl: ownAppUser?.avatarUrl || user.photoURL || '',
       avatarTheme: ownAppUser?.avatarTheme || 'crimson',
+      avatarColor: ownAppUser?.avatarColor || '#CC0000',
       customStatusEmoji: ownAppUser?.customStatusEmoji || '',
       customStatusText: ownAppUser?.customStatusText || ''
     };
@@ -1240,6 +1251,46 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
+  const memberResetShift = async (): Promise<boolean> => {
+    const roleLower = systemRole.toLowerCase();
+    if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
+      return false;
+    }
+    const existing = findTodayMemberRecord();
+    if (!existing) return false;
+
+    const now = new Date();
+    try {
+      setFirebaseError(null);
+      await setDoc(
+        doc(db, 'attendance_records', existing.id),
+        {
+          status: 'Absent',
+          checkInTime: '',
+          checkInAt: '',
+          checkOutTime: '',
+          checkOutAt: '',
+          lunchStartAt: '',
+          lunchHours: 0,
+          lunchMinutes: 0,
+          autoLunchDeducted: false,
+          netMinutes: 0,
+          netHours: 0,
+          totalHours: 0,
+          notes: '',
+          recordedBy: userEmailLower,
+          updatedAt: now.toISOString()
+        },
+        { merge: true }
+      );
+      return true;
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `attendance_records/${existing.id}`);
+      setFirebaseError(err.message);
+      return false;
+    }
+  };
+
   const memberSubmitLeave = async (reason: string, targetDate?: string): Promise<boolean> => {
     const roleLower = systemRole.toLowerCase();
     if ((roleLower !== 'trainee' && roleLower !== 'partner') || !currentMember || !userEmailLower) {
@@ -1302,10 +1353,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!cleanName) return false;
 
     const now = new Date().toISOString();
-    const updateFields = {
+    const safeColor = normalizeAvatarColor(payload.avatarColor);
+    const safeAvatarUrl = payload.avatarUrl.trim().slice(0, 150000);
+
+    const commonFields = {
       name: cleanName,
-      avatarUrl: payload.avatarUrl.trim().slice(0, 500),
-      avatarTheme: payload.avatarTheme,
+      avatarUrl: safeAvatarUrl,
+      avatarTheme: payload.avatarTheme || 'crimson',
+      avatarColor: safeColor,
       customStatusEmoji: payload.customStatusEmoji.trim().slice(0, 16),
       customStatusText: payload.customStatusText.trim().slice(0, 32),
       customStatusUpdatedAt: now,
@@ -1316,10 +1371,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setFirebaseError(null);
       const writes: Promise<void>[] = [];
       if (ownMember) {
-        writes.push(updateDoc(doc(db, 'members', ownMember.id), updateFields));
+        writes.push(
+          updateDoc(doc(db, 'members', ownMember.id), {
+            ...commonFields,
+            fullName: cleanName
+          })
+        );
       }
       if (ownAppUser) {
-        writes.push(updateDoc(doc(db, 'users', userEmailLower), updateFields));
+        writes.push(updateDoc(doc(db, 'users', userEmailLower), commonFields));
       }
       await Promise.all(writes);
       return true;
@@ -1648,6 +1708,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         memberStartLunch,
         memberEndLunch,
         memberCheckOut,
+        memberResetShift,
         memberSubmitLeave,
         updateOwnProfileAndStatus,
         setMemberPresence,

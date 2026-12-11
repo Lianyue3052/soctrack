@@ -22,12 +22,19 @@
         },
         "avatarUrl": {
           "type": "string",
-          "description": "Google profile or custom photo URL"
+          "description": "Google profile or compressed uploaded avatar photo URL",
+          "maxLength": 150000
         },
         "avatarTheme": {
           "type": "string",
           "enum": ["crimson", "charcoal", "tint", "slate"],
           "maxLength": 20
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Custom hex accent color for monogram and status indicator",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "maxLength": 7
         },
         "customStatusEmoji": {
           "type": "string",
@@ -97,12 +104,20 @@
           "enum": ["Active", "Archived", "Pending", "active", "archived", "pending"]
         },
         "avatarUrl": {
-          "type": "string"
+          "type": "string",
+          "description": "Google profile or compressed uploaded avatar photo URL",
+          "maxLength": 150000
         },
         "avatarTheme": {
           "type": "string",
           "enum": ["crimson", "charcoal", "tint", "slate"],
           "maxLength": 20
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Custom hex accent color for monogram and status indicator",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "maxLength": 7
         },
         "customStatusEmoji": {
           "type": "string",

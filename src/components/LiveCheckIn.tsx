@@ -720,6 +720,7 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                 name={member.name}
                                 avatarUrl={member.avatarUrl}
                                 avatarTheme={member.avatarTheme}
+                                avatarColor={member.avatarColor}
                                 sizeClass="w-8 h-8"
                                 textSizeClass="text-[11px]"
                               />
@@ -734,9 +735,15 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                   </span>
                                   {(member.customStatusEmoji || member.customStatusText) && (
                                     <span
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FAFAFA] border text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                      style={{ borderColor: `${member.avatarColor || '#CC0000'}33` }}
                                       title={`${member.customStatusEmoji || ''} ${member.customStatusText || ''}`.trim()}
                                     >
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: member.avatarColor || '#CC0000' }}
+                                        aria-hidden="true"
+                                      />
                                       {member.customStatusEmoji && (
                                         <span className="shrink-0">{member.customStatusEmoji}</span>
                                       )}
@@ -754,6 +761,7 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                 name={member.name}
                                 avatarUrl={member.avatarUrl}
                                 avatarTheme={member.avatarTheme}
+                                avatarColor={member.avatarColor}
                                 sizeClass="w-8 h-8"
                                 textSizeClass="text-[11px]"
                               />
@@ -768,9 +776,15 @@ export const LiveCheckIn: React.FC<LiveCheckInProps> = ({
                                   </span>
                                   {(member.customStatusEmoji || member.customStatusText) && (
                                     <span
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FFF5F5] border border-[#CC0000]/15 text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#FAFAFA] border text-[10px] font-medium text-[#111827] truncate max-w-[115px]"
+                                      style={{ borderColor: `${member.avatarColor || '#CC0000'}33` }}
                                       title={`${member.customStatusEmoji || ''} ${member.customStatusText || ''}`.trim()}
                                     >
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: member.avatarColor || '#CC0000' }}
+                                        aria-hidden="true"
+                                      />
                                       {member.customStatusEmoji && (
                                         <span className="shrink-0">{member.customStatusEmoji}</span>
                                       )}

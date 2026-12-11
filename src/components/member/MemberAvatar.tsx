@@ -31,10 +31,26 @@ export const AVATAR_THEME_STYLES: Record<
   }
 };
 
+export function getContrastTextColor(hexColor: string): string {
+  const clean = hexColor.replace('#', '');
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return '#FFFFFF';
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance > 175 ? '#111827' : '#FFFFFF';
+}
+
+export function isValidHexColor(value?: string): value is string {
+  return Boolean(value && /^#[0-9a-fA-F]{6}$/.test(value.trim()));
+}
+
 interface MemberAvatarProps {
   name: string;
   avatarUrl?: string;
   avatarTheme?: AvatarTheme;
+  avatarColor?: string;
   sizeClass?: string;
   textSizeClass?: string;
   showLiveDot?: boolean;
@@ -45,6 +61,7 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
   name,
   avatarUrl,
   avatarTheme = 'crimson',
+  avatarColor,
   sizeClass = 'w-9 h-9',
   textSizeClass = 'text-[13px]',
   showLiveDot = false,
@@ -57,6 +74,7 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
   }, [avatarUrl]);
 
   const theme = AVATAR_THEME_STYLES[avatarTheme] || AVATAR_THEME_STYLES.crimson;
+  const resolvedColor = isValidHexColor(avatarColor) ? avatarColor.trim().toUpperCase() : '#CC0000';
   const initial = (name || 'M').trim().charAt(0).toUpperCase() || 'M';
   const showImage = Boolean(avatarUrl && avatarUrl.trim() && !imgFailed);
 
@@ -72,7 +90,17 @@ export const MemberAvatar: React.FC<MemberAvatarProps> = ({
         />
       ) : (
         <div
-          className={`${sizeClass} rounded-full ${theme.bgClass} ${theme.textClass} ${textSizeClass} font-bold flex items-center justify-center select-none`}
+          className={`${sizeClass} rounded-full ${
+            isValidHexColor(avatarColor) ? '' : `${theme.bgClass} ${theme.textClass}`
+          } ${textSizeClass} font-bold flex items-center justify-center select-none`}
+          style={
+            isValidHexColor(avatarColor)
+              ? {
+                  backgroundColor: resolvedColor,
+                  color: getContrastTextColor(resolvedColor)
+                }
+              : undefined
+          }
         >
           {initial}
         </div>

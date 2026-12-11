@@ -41,8 +41,9 @@ service cloud.firestore {
     }
 
     function isValidProfileExtras(data) {
-      return (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+      return (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 150000)) &&
              (!('avatarTheme' in data) || data.avatarTheme in ['crimson', 'charcoal', 'tint', 'slate']) &&
+             (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.matches('^#[0-9a-fA-F]{6}$'))) &&
              (!('customStatusEmoji' in data) || (data.customStatusEmoji is string && data.customStatusEmoji.size() <= 16)) &&
              (!('customStatusText' in data) || (data.customStatusText is string && data.customStatusText.size() <= 32)) &&
              (!('customStatusUpdatedAt' in data) || (data.customStatusUpdatedAt is string && data.customStatusUpdatedAt.size() <= 40)) &&
@@ -98,7 +99,7 @@ service cloud.firestore {
          incoming().email == existing().email &&
          incoming().role == existing().role &&
          incoming().diff(existing()).affectedKeys().hasOnly([
-           'name', 'avatarUrl', 'avatarTheme',
+           'name', 'avatarUrl', 'avatarTheme', 'avatarColor',
            'customStatusEmoji', 'customStatusText', 'customStatusUpdatedAt',
            'isOnline', 'lastSeen', 'updatedAt'
          ]))
@@ -125,7 +126,7 @@ service cloud.firestore {
          incoming().role == existing().role &&
          incoming().status == existing().status &&
          incoming().diff(existing()).affectedKeys().hasOnly([
-           'name', 'fullName', 'avatarUrl', 'avatarTheme',
+           'name', 'fullName', 'avatarUrl', 'avatarTheme', 'avatarColor',
            'customStatusEmoji', 'customStatusText', 'customStatusUpdatedAt',
            'isOnline', 'lastSeen', 'updatedAt'
          ]))
@@ -149,8 +150,15 @@ service cloud.firestore {
         isAdmin() ||
         (existing().get('memberEmail', '') == authEmail() &&
          incoming().memberEmail == authEmail() &&
-         incoming().status in ['Present', 'Late', 'Excused'] &&
-         (!('netHours' in incoming()) || (incoming().netHours >= 0 && incoming().netHours <= 8)))
+         (
+           (incoming().status in ['Present', 'Late', 'Excused'] &&
+            (!('netHours' in incoming()) || (incoming().netHours >= 0 && incoming().netHours <= 8))) ||
+           (incoming().status == 'Absent' &&
+            incoming().get('checkInTime', '') == '' &&
+            incoming().get('checkOutTime', '') == '' &&
+            incoming().get('netHours', 0) == 0 &&
+            incoming().get('totalHours', 0) == 0)
+         ))
       );
       allow delete: if isAdmin() && isValidId(recordId);
     }

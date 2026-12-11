@@ -15,6 +15,7 @@ export interface AppUser {
   role: 'admin' | 'partner';
   avatarUrl?: string;
   avatarTheme?: AvatarTheme;
+  avatarColor?: string;
   customStatusEmoji?: string;
   customStatusText?: string;
   customStatusUpdatedAt?: string;
@@ -35,6 +36,7 @@ export interface Member {
   status: MemberStatus;
   avatarUrl?: string;
   avatarTheme?: AvatarTheme;
+  avatarColor?: string;
   customStatusEmoji?: string;
   customStatusText?: string;
   customStatusUpdatedAt?: string;

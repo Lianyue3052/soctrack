@@ -1,21 +1,39 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { Bell, LogOut, Pencil, Clock, CalendarCheck2 } from 'lucide-react';
-import { formatTime24To12, useAttendance } from '../../context/AttendanceContext';
+import {
+  LogOut,
+  Pencil,
+  Clock,
+  CalendarCheck2,
+  RotateCcw,
+  Download,
+  CalendarRange
+} from 'lucide-react';
+import { useAttendance } from '../../context/AttendanceContext';
 import { SoldOutShieldLogo } from '../BrandLogo';
 import {
   calculateNetWorkHours,
+  formatHoursValue,
   formatLunchHoursLabel,
   formatMinutesAsHoursMinutes,
   formatTotalHoursLabel,
   getRecordLunchHours
 } from '../../utils/workHours';
+import { getPayrollCutoffPeriods } from '../../utils/payrollCutoff';
+import {
+  downloadTimesheetTxt,
+  formatFullDateYMD,
+  getCappedRecordHours,
+  getWeekdaysInRange,
+  isWeekdayYMD
+} from '../../utils/timesheetExport';
 import { ShiftHeroCard } from './ShiftHeroCard';
 import { RippleCheckButton, ShiftButtonPhase } from './RippleCheckButton';
 import { EmergencyLeaveModal } from './EmergencyLeaveModal';
 import { ProfileStatusModal } from './ProfileStatusModal';
-import { MemberAvatar } from './MemberAvatar';
+import { MemberAvatar, isValidHexColor } from './MemberAvatar';
 
 type MemberViewMode = 'stage' | 'history';
+type HistoryCutoffMode = 'current' | 'previous' | 'custom';
 
 function getGreetingPrefix(hour: number): string {
   if (hour < 12) return 'Good Morning';
@@ -38,6 +56,7 @@ export const MemberDashboard: React.FC = () => {
     memberStartLunch,
     memberEndLunch,
     memberCheckOut,
+    memberResetShift,
     memberSubmitLeave,
     updateOwnProfileAndStatus,
     setMemberPresence
@@ -47,9 +66,51 @@ export const MemberDashboard: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
-  const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
 
-  const notifRef = useRef<HTMLDivElement>(null);
+  // History Payroll Cutoff Selector
+  const cutoffWindows = useMemo(
+    () =>
+      getPayrollCutoffPeriods(
+        todayDate,
+        settings.payrollPeriod1StartDay ?? 1,
+        settings.payrollPeriod1EndDay ?? 15
+      ),
+    [todayDate, settings.payrollPeriod1StartDay, settings.payrollPeriod1EndDay]
+  );
+
+  const [cutoffMode, setCutoffMode] = useState<HistoryCutoffMode>('current');
+  const [customStartDate, setCustomStartDate] = useState<string>(cutoffWindows.current.startDate);
+  const [customEndDate, setCustomEndDate] = useState<string>(cutoffWindows.current.endDate);
+
+  useEffect(() => {
+    if (cutoffMode === 'current') {
+      setCustomStartDate(cutoffWindows.current.startDate);
+      setCustomEndDate(cutoffWindows.current.endDate);
+    } else if (cutoffMode === 'previous') {
+      setCustomStartDate(cutoffWindows.previous.startDate);
+      setCustomEndDate(cutoffWindows.previous.endDate);
+    }
+  }, [cutoffMode, cutoffWindows]);
+
+  const activeRange = useMemo(() => {
+    if (cutoffMode === 'current') {
+      return {
+        startDate: cutoffWindows.current.startDate,
+        endDate: cutoffWindows.current.endDate
+      };
+    }
+    if (cutoffMode === 'previous') {
+      return {
+        startDate: cutoffWindows.previous.startDate,
+        endDate: cutoffWindows.previous.endDate
+      };
+    }
+    const start = customStartDate <= customEndDate ? customStartDate : customEndDate;
+    const end = customStartDate <= customEndDate ? customEndDate : customStartDate;
+    return { startDate: start, endDate: end };
+  }, [cutoffMode, cutoffWindows, customStartDate, customEndDate]);
+
   const presenceFnRef = useRef(setMemberPresence);
   presenceFnRef.current = setMemberPresence;
 
@@ -74,16 +135,6 @@ export const MemberDashboard: React.FC = () => {
     };
   }, [currentMember?.id]);
 
-  useEffect(() => {
-    const onOutside = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
-        setShowNotifPopover(false);
-      }
-    };
-    document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
-  }, []);
-
   const displayName =
     currentMember?.name ||
     ownAppUser?.name ||
@@ -92,13 +143,14 @@ export const MemberDashboard: React.FC = () => {
     'Member';
   const firstName = displayName.trim().split(/\s+/)[0] || displayName;
   const avatarUrl = currentMember?.avatarUrl ?? ownAppUser?.avatarUrl ?? user?.photoURL ?? '';
-  const avatarTheme = currentMember?.avatarTheme || ownAppUser?.avatarTheme || 'crimson';
+  const rawAvatarColor = currentMember?.avatarColor ?? ownAppUser?.avatarColor ?? '#CC0000';
+  const avatarColor = isValidHexColor(rawAvatarColor) ? rawAvatarColor.toUpperCase() : '#CC0000';
   const statusEmoji = currentMember?.customStatusEmoji ?? ownAppUser?.customStatusEmoji ?? '';
   const statusText = currentMember?.customStatusText ?? ownAppUser?.customStatusText ?? '';
-  const activeStatusDisplay =
-    statusEmoji || statusText
-      ? `${statusEmoji ? `${statusEmoji} ` : ''}${statusText}`.trim()
-      : '🟢 Available';
+  const hasCustomStatus = Boolean(statusEmoji || statusText);
+  const activeStatusDisplay = hasCustomStatus
+    ? `${statusEmoji ? `${statusEmoji} ` : ''}${statusText}`.trim()
+    : 'Available';
 
   const greetingText = useMemo(() => {
     const h = new Date().getHours();
@@ -117,17 +169,36 @@ export const MemberDashboard: React.FC = () => {
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [records, currentMember, user]);
 
+  // Weekdays-only (Mon-Fri) records inside the selected cutoff range
+  const filteredWeekdayRecords = useMemo(() => {
+    return myRecords.filter(
+      (r) =>
+        r.date >= activeRange.startDate &&
+        r.date <= activeRange.endDate &&
+        isWeekdayYMD(r.date)
+    );
+  }, [myRecords, activeRange]);
+
+  const historySummary = useMemo(() => {
+    const weekdaysCount = getWeekdaysInRange(activeRange.startDate, activeRange.endDate).length;
+    const totalHours = filteredWeekdayRecords.reduce(
+      (acc, rec) => acc + getCappedRecordHours(rec),
+      0
+    );
+    const loggedDays = filteredWeekdayRecords.filter(
+      (r) => r.status === 'Present' || r.status === 'Late'
+    ).length;
+    return {
+      weekdaysCount,
+      loggedDays,
+      totalHoursLabel: formatHoursValue(totalHours)
+    };
+  }, [activeRange, filteredWeekdayRecords]);
+
   const todayRecord = useMemo(
     () => myRecords.find((r) => r.date === todayDate),
     [myRecords, todayDate]
   );
-
-  // Recent Admin remarks / updates for Notification Bell
-  const recentRemarks = useMemo(() => {
-    return myRecords
-      .filter((r) => Boolean(r.notes && r.notes.trim()))
-      .slice(0, 4);
-  }, [myRecords]);
 
   // Derive RippleCheckButton phase
   const buttonPhase: ShiftButtonPhase = useMemo(() => {
@@ -138,6 +209,15 @@ export const MemberDashboard: React.FC = () => {
     if (todayRecord.checkInAt || todayRecord.checkInTime) return 'working';
     return 'before';
   }, [todayRecord]);
+
+  const canResetShift = Boolean(
+    todayRecord &&
+      (todayRecord.checkInAt ||
+        todayRecord.checkInTime ||
+        todayRecord.checkOutAt ||
+        todayRecord.checkOutTime ||
+        todayRecord.status === 'Excused')
+  );
 
   // Formatted completed net hours subtext
   const completedSubtext = useMemo(() => {
@@ -192,6 +272,19 @@ export const MemberDashboard: React.FC = () => {
     }
   };
 
+  const handleConfirmResetShift = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const ok = await memberResetShift();
+      if (ok) {
+        setIsResetModalOpen(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const memberRoleLabel =
     systemRole.toLowerCase() === 'partner' ? 'Partner' : 'Trainee';
 
@@ -240,19 +333,18 @@ export const MemberDashboard: React.FC = () => {
             </nav>
           </div>
 
-          {/* Right: Interactive Profile & Status Pill + Notification Bell + Sign Out */}
+          {/* Right: Interactive Profile & Status Pill + Sign Out */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Interactive Profile & Status Pill */}
             <button
               type="button"
               onClick={() => setIsProfileModalOpen(true)}
               className="h-11 bg-[#FAFAFA] hover:bg-[#FFF5F5] border border-[#EFEFEF] hover:border-[#CC0000]/25 rounded-full pl-1.5 pr-3 sm:pr-3.5 flex items-center gap-2.5 transition-colors cursor-pointer group"
-              title="Customize Profile & Live Status"
+              title="Customize Profile & Custom Status"
             >
               <MemberAvatar
                 name={displayName}
                 avatarUrl={avatarUrl}
-                avatarTheme={avatarTheme}
+                avatarColor={avatarColor}
                 sizeClass="w-8 h-8"
                 textSizeClass="text-[12px]"
                 showLiveDot
@@ -263,8 +355,13 @@ export const MemberDashboard: React.FC = () => {
                   <span>{greetingText}</span>
                   <span aria-hidden="true">👋</span>
                 </div>
-                <div className="text-[11px] font-medium text-[#6B7280] truncate mt-0.5">
-                  {activeStatusDisplay}
+                <div className="text-[11px] font-medium text-[#6B7280] truncate mt-0.5 flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: avatarColor }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{activeStatusDisplay}</span>
                 </div>
               </div>
 
@@ -275,81 +372,6 @@ export const MemberDashboard: React.FC = () => {
               <Pencil className="w-3.5 h-3.5 text-[#9CA3AF] group-hover:text-[#CC0000] transition-colors shrink-0" />
             </button>
 
-            {/* Notification Bell Icon */}
-            <div className="relative" ref={notifRef}>
-              <button
-                type="button"
-                onClick={() => setShowNotifPopover((v) => !v)}
-                className="w-10 h-10 rounded-full bg-[#F3F4F6] hover:bg-[#E5E7EB] flex items-center justify-center relative transition-colors cursor-pointer"
-                aria-label="Recent updates and Admin remarks"
-              >
-                <Bell className="w-4 h-4 text-[#CC0000]" />
-                {(recentRemarks.length > 0 || firebaseError) && (
-                  <span
-                    className="w-2 h-2 rounded-full bg-[#CC0000] absolute top-2.5 right-2.5 ring-2 ring-[#F3F4F6]"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
-
-              {showNotifPopover && (
-                <div className="absolute right-0 mt-2 w-80 bg-white border border-[#EFEFEF] rounded-[16px] p-4 shadow-[0_12px_32px_rgba(17,24,39,0.08)] z-40 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-semibold text-[#111827]">
-                      Updates &amp; Shift Rules
-                    </span>
-                    <span className="text-[11px] text-[#6B7280] tabular-nums">
-                      Max 8.0h/day
-                    </span>
-                  </div>
-
-                  {recentRemarks.length > 0 ? (
-                    <div className="space-y-2 border-b border-[#EFEFEF] pb-3">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
-                        Recent Remarks &amp; Logs
-                      </div>
-                      {recentRemarks.map((rec) => (
-                        <div
-                          key={rec.id}
-                          className="p-2.5 rounded-xl bg-[#FAFAFA] border border-[#EFEFEF] text-[12px]"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-[#111827] tabular-nums">
-                              {rec.date}
-                            </span>
-                            <span className="text-[11px] font-medium text-[#6B7280]">
-                              {rec.status}
-                            </span>
-                          </div>
-                          <p className="text-[#6B7280] mt-0.5 line-clamp-2">
-                            {rec.notes}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-[12px] text-[#6B7280] border-b border-[#EFEFEF] pb-3">
-                      No recent Admin remarks on your logs.
-                    </div>
-                  )}
-
-                  <div className="text-[12px] text-[#6B7280] space-y-1 tabular-nums">
-                    <div className="flex justify-between">
-                      <span>Auto-Late Cutoff</span>
-                      <span className="font-semibold text-[#111827]">
-                        {formatTime24To12(settings.lateCutoffTime)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Auto-Lunch (&gt;5h)</span>
-                      <span className="font-semibold text-[#111827]">1.0 hr excluded</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Compact Sign Out Button */}
             <button
               type="button"
               onClick={logout}
@@ -384,22 +406,125 @@ export const MemberDashboard: React.FC = () => {
               onOpenEmergencyLeave={() => setIsLeaveModalOpen(true)}
             />
 
-            <RippleCheckButton
-              phase={buttonPhase}
-              completedSubtext={completedSubtext}
-              busy={busy}
-              onAction={handlePrimaryAction}
-            />
+            <div className="flex flex-col items-center">
+              <RippleCheckButton
+                phase={buttonPhase}
+                completedSubtext={completedSubtext}
+                busy={busy}
+                onAction={handlePrimaryAction}
+              />
+
+              {canResetShift && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setIsResetModalOpen(true)}
+                  className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium text-[#6B7280] hover:text-[#CC0000] hover:bg-[#FFF5F5] border border-transparent hover:border-[#CC0000]/20 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Shift</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="space-y-4 max-w-5xl w-full mx-auto py-2">
-            <div>
-              <h1 className="text-[20px] font-bold text-[#111827]">My Shift History</h1>
-              <p className="text-[13px] text-[#6B7280] mt-0.5">
-                Daily check-in timestamps, lunch breaks, and net credited hours (strict 8h daily cap)
-              </p>
+            {/* History Header + Cutoff Selector + Export Timesheet Button */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <h1 className="text-[20px] font-bold text-[#111827]">My Shift History</h1>
+                <p className="text-[13px] text-[#6B7280] mt-0.5">
+                  Weekdays only (Mon–Fri) · Lunch breaks in hrs · Strict 8.0 hrs daily cap
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="inline-flex items-center p-0.5 bg-white border border-[#EFEFEF] rounded-full">
+                  {(
+                    [
+                      { id: 'current', label: 'Current Cutoff' },
+                      { id: 'previous', label: 'Previous Cutoff' },
+                      { id: 'custom', label: 'Custom' }
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setCutoffMode(item.id)}
+                      className={`h-8 px-3 rounded-full text-[12px] font-medium transition-colors cursor-pointer ${
+                        cutoffMode === item.id
+                          ? 'bg-[#FFF5F5] text-[#CC0000] font-semibold'
+                          : 'text-[#6B7280] hover:text-[#111827]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {cutoffMode === 'custom' && (
+                  <div className="inline-flex items-center gap-1.5 bg-white border border-[#EFEFEF] rounded-full px-3 h-9">
+                    <input
+                      type="date"
+                      value={customStartDate}
+                      onChange={(e) => setCustomStartDate(e.target.value)}
+                      aria-label="Custom start date"
+                      className="text-[12px] text-[#111827] bg-transparent focus:outline-none tabular-nums"
+                    />
+                    <span className="text-[#9CA3AF] text-[12px]">–</span>
+                    <input
+                      type="date"
+                      value={customEndDate}
+                      onChange={(e) => setCustomEndDate(e.target.value)}
+                      aria-label="Custom end date"
+                      className="text-[12px] text-[#111827] bg-transparent focus:outline-none tabular-nums"
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadTimesheetTxt(
+                      myRecords,
+                      activeRange.startDate,
+                      activeRange.endDate
+                    )
+                  }
+                  className="h-9 px-4 rounded-full bg-[#CC0000] hover:bg-[#A30000] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Timesheet</span>
+                </button>
+              </div>
             </div>
 
+            {/* Active Cutoff Banner & Summary */}
+            <div className="bg-white border border-[#EFEFEF] rounded-[16px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-[#111827]">
+                <CalendarRange className="w-4 h-4 text-[#CC0000] shrink-0" />
+                <span>
+                  {formatFullDateYMD(activeRange.startDate, true)} -{' '}
+                  {formatFullDateYMD(activeRange.endDate, true)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#F4F5F7] text-[#6B7280] text-[11px] font-medium">
+                  Weekdays only ({historySummary.weekdaysCount} workdays)
+                </span>
+              </div>
+
+              <div className="flex items-center gap-4 text-[12.5px] tabular-nums">
+                <span className="text-[#6B7280]">
+                  Logged Days:{' '}
+                  <strong className="text-[#111827]">{historySummary.loggedDays}</strong>
+                </span>
+                <span className="text-[#6B7280]">
+                  Total Hours:{' '}
+                  <strong className="text-[#CC0000]">{historySummary.totalHoursLabel} hrs</strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Weekday-Only History Table */}
             <div className="bg-white border border-[#EFEFEF] rounded-[16px] overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -415,29 +540,26 @@ export const MemberDashboard: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EFEFEF] text-[13px]">
-                    {myRecords.length === 0 ? (
+                    {filteredWeekdayRecords.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="py-12 px-4 text-center text-[#6B7280]">
-                          No attendance logs recorded yet. Check in to start your first shift.
+                          No weekday attendance logs recorded in this cutoff range yet.
                         </td>
                       </tr>
                     ) : (
-                      myRecords.map((rec) => {
+                      filteredWeekdayRecords.map((rec) => {
                         const lunchHours = getRecordLunchHours(rec);
-                        const computedTotalDisplay =
-                          typeof rec.totalHours === 'number'
-                            ? formatTotalHoursLabel(Math.min(8.0, Math.max(0, rec.totalHours)))
-                            : typeof rec.netHours === 'number'
-                            ? formatTotalHoursLabel(Math.min(8.0, Math.max(0, rec.netHours)))
-                            : typeof rec.netMinutes === 'number'
-                            ? formatTotalHoursLabel(Math.min(8.0, Math.max(0, rec.netMinutes / 60)))
-                            : rec.checkInAt && rec.checkOutAt
-                            ? formatTotalHoursLabel(
-                                calculateNetWorkHours(rec.checkInAt, rec.checkOutAt, lunchHours, {
-                                  applyAutoLunch: true
-                                }).netHours
-                              )
-                            : '—';
+                        const cappedHours = getCappedRecordHours(rec);
+                        const hasHours =
+                          rec.status !== 'Absent' &&
+                          rec.status !== 'Excused' &&
+                          (typeof rec.totalHours === 'number' ||
+                            typeof rec.netHours === 'number' ||
+                            typeof rec.netMinutes === 'number' ||
+                            Boolean(rec.checkInAt && rec.checkOutAt));
+                        const computedTotalDisplay = hasHours
+                          ? formatTotalHoursLabel(cappedHours)
+                          : '—';
 
                         const badgeClass =
                           rec.status === 'Present'
@@ -505,16 +627,71 @@ export const MemberDashboard: React.FC = () => {
         isOpen={isProfileModalOpen}
         initialName={displayName}
         initialAvatarUrl={avatarUrl}
-        initialAvatarTheme={avatarTheme}
+        initialAvatarColor={avatarColor}
         initialStatusEmoji={statusEmoji}
         initialStatusText={statusText}
-        googlePhotoUrl={user?.photoURL || ''}
         role={memberRoleLabel}
         track={currentMember?.track || 'General'}
         email={user?.email || ''}
         onClose={() => setIsProfileModalOpen(false)}
         onSave={updateOwnProfileAndStatus}
       />
+
+      {/* Reset Shift Confirmation Modal */}
+      {isResetModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-shift-modal-title"
+        >
+          <div
+            onClick={() => !busy && setIsResetModalOpen(false)}
+            className="fixed inset-0 bg-[#111827]/40 backdrop-blur-[2px]"
+          />
+          <div
+            className="relative z-10 w-full max-w-[380px] bg-white border border-[#EFEFEF] rounded-[24px] p-6 space-y-4"
+            style={{ boxShadow: '0 24px 48px rgba(17, 24, 39, 0.14)' }}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-[#FFF5F5] text-[#CC0000] flex items-center justify-center shrink-0">
+                <RotateCcw className="w-4 h-4" />
+              </div>
+              <div>
+                <h2
+                  id="reset-shift-modal-title"
+                  className="text-[15px] font-bold text-[#111827]"
+                >
+                  Reset today&apos;s shift timestamps?
+                </h2>
+                <p className="text-[12.5px] text-[#6B7280] mt-1">
+                  This clears today&apos;s Check In, Check Out, Lunch Break, and Total Hours so
+                  you can re-log your shift cleanly.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EFEFEF]">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setIsResetModalOpen(false)}
+                className="h-9 px-4 rounded-full text-[13px] font-medium text-[#6B7280] hover:text-[#111827] hover:bg-[#F8F9FA] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmResetShift}
+                className="h-9 px-4 rounded-full text-[13px] font-semibold text-white bg-[#CC0000] hover:bg-[#A30000] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {busy ? 'Resetting...' : 'Reset Shift'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

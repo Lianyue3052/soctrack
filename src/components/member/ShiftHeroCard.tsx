@@ -171,6 +171,8 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
     });
   }, [now]);
 
+  const showLunchButton = hasCheckedIn && !hasCheckedOut && !isExcused;
+
   return (
     <div
       className="w-full max-w-[460px] rounded-[24px] p-6 sm:p-7 text-white relative overflow-hidden"
@@ -260,7 +262,7 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
           ) : null}
         </div>
 
-        {/* Column 3: Lunch Break + Inline Toggle */}
+        {/* Column 3: Lunch Break (hrs) */}
         <div className="pl-2.5">
           <div className="text-[13px] font-semibold text-white/95 leading-tight">
             Lunch Break
@@ -269,37 +271,48 @@ export const ShiftHeroCard: React.FC<ShiftHeroCardProps> = ({
             <Clock className="w-3.5 h-3.5 text-white/75 shrink-0" />
             <span className="font-bold text-white">{metrics.lunchDisplay}</span>
           </div>
-
-          {hasCheckedIn && !hasCheckedOut && !isExcused && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={isOnLunch ? onEndLunch : onStartLunch}
-              className={`mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
-                isOnLunch
-                  ? 'bg-white text-[#CC0000] hover:bg-white/90'
-                  : 'bg-white/20 text-white hover:bg-white/30'
-              }`}
-            >
-              <Utensils className="w-3 h-3 shrink-0" />
-              <span>{isOnLunch ? 'End Lunch' : 'Start Lunch'}</span>
-            </button>
-          )}
-
-          {metrics.autoLunchDeducted && (
+          {metrics.autoLunchDeducted ? (
             <div className="mt-0.5 text-[10.5px] text-white/75">
               1.0 hr auto-deducted
             </div>
-          )}
+          ) : isOnLunch ? (
+            <div className="mt-0.5 text-[10.5px] text-amber-200 font-medium">
+              Lunch timer running
+            </div>
+          ) : null}
         </div>
       </div>
+
+      {/* Dedicated Lunch Break Toggle Button (Visible when Working or On Lunch) */}
+      {showLunchButton && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={isOnLunch ? onEndLunch : onStartLunch}
+          className={`mt-5 w-full h-11 rounded-full text-[13.5px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 ${
+            isOnLunch
+              ? 'bg-[#FEF3C7] text-[#92400E] hover:bg-[#FDE68A]'
+              : 'bg-white text-[#CC0000] hover:bg-white/95'
+          }`}
+        >
+          <Utensils className="w-4 h-4 shrink-0" />
+          <span>{isOnLunch ? 'End Lunch' : 'Start Lunch'}</span>
+          {isOnLunch && (
+            <span className="text-[12px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-[#92400E]/10">
+              {metrics.lunchDisplay}
+            </span>
+          )}
+        </button>
+      )}
 
       {/* Bottom Emergency Leave Translucent Dark-Crimson Pill CTA */}
       <button
         type="button"
         disabled={hasCheckedOut || isExcused || busy}
         onClick={onOpenEmergencyLeave}
-        className="mt-6 w-full h-12 rounded-full border border-white/15 text-white text-[14px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default hover:brightness-110"
+        className={`${
+          showLunchButton ? 'mt-3' : 'mt-6'
+        } w-full h-12 rounded-full border border-white/15 text-white text-[14px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default hover:brightness-110`}
         style={{ backgroundColor: 'rgba(0, 0, 0, 0.22)' }}
       >
         <span>
